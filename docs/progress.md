@@ -23,7 +23,7 @@
 | 助理 A0/A1 | ✅ | 入箱/路由/承诺/执行/草稿、飞书 Webhook、巡检、提醒、静默、日上限 |
 | 助理 A2–A4 | ⬜ | 未开始 |
 
-代码规模：约 9925 行；测试：**132 passed**（SQLite 单元/仓储 + ASGI 集成 + HTTP 分支 + Activity 层）。
+代码规模：约 10012 行；测试：**132 passed, 1 skipped**（SQLite 单元/仓储 + ASGI 集成 + HTTP 分支 + Activity 层）。
 
 ## P1 云端内核
 
@@ -98,6 +98,7 @@
 | ASGI 集成测试 | ✅ | `tests/test_api_integration.py`（执行/助理/Skill/调度/Profile/Workspace/MCP/Webhook 输入） |
 | 真实分支测试 | ✅ | `test_llm_http`、`test_mcp_http`（fake AsyncClient）、`test_artifacts`（对象存储降级） |
 | Activity 层测试 | ✅ | `tests/test_activities.py`（状态/事件 seq/计划/任务状态/上下文装配） |
+| 本地 Workflow E2E（opt-in） | 🟡 | `tests/test_workflow_e2e.py`（`RUN_WORKFLOW_E2E=1`） | time-skipping 测试在当前环境挂起，待排查；默认跳过 |
 | 契约 API 补齐 | ✅ | `agent-profiles`(CRUD/PATCH)、`workspaces`(列表/详情)、`mcp-servers`(列表/详情)/`tools`/`tools/{name}/invoke`、设备列表/详情/工具/调用记录、执行列表(cursor 分页)/tasks/artifacts/events(SSE + after_seq)/审批/retry、artifact 下载/预览、webhook 执行输入、调度 runs/pause/resume/trigger/PATCH |
 | 确定性静态门禁 | ✅ | `backend/scripts/check_determinism.py`、`make check-determinism`、`tests/test_determinism.py` |
 | 真实栈验收 | ⛔ | Docker Hub 镜像全部 MISSING，需 mirror/VPN/私有源 |

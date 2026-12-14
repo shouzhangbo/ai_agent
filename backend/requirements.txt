@@ -14,3 +14,4 @@ pytest-asyncio>=0.23
 jsonschema>=4.0
 websockets>=12
 croniter>=2
+minio>=7

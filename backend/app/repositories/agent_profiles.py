@@ -51,3 +51,26 @@ def get_profile(
             AgentProfile.tenant_id == tenant_id, AgentProfile.id == profile_id
         )
     )
+
+
+def update_profile(
+    db: Session, tenant_id: str, profile_id: str, **fields
+) -> AgentProfile | None:
+    profile = get_profile(db, tenant_id, profile_id)
+    if profile is None:
+        return None
+    mapping = {
+        "name": "name",
+        "description": "description",
+        "system_prompt": "system_prompt",
+        "model_settings": "model_config",
+        "tool_allowlist": "tool_allowlist",
+        "budget": "budget_json",
+    }
+    for key, column in mapping.items():
+        value = fields.get(key)
+        if value is not None:
+            setattr(profile, column, value)
+    db.commit()
+    db.refresh(profile)
+    return profile

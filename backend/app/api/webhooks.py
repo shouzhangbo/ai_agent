@@ -8,6 +8,8 @@ from app.config import settings
 from app.db import get_db
 from app.repositories import assistant
 from app.services import feishu, webhook_security
+from app.services.execution_input import apply_input
+from app.temporal import get_client
 
 router = APIRouter(prefix="/v1/webhooks")
 
@@ -68,6 +70,47 @@ def _ingest(
     ):
         assistant.process_inbox(db, settings.feishu_tenant_id, row.id, source)
     return {"id": row.id, "deduped": not created}
+
+
+@router.post("/executions/{execution_id}")
+async def execution_input_webhook(
+    execution_id: str,
+    body: dict,
+    x_webhook_token: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not webhook_security.verify_webhook_token(
+        settings.webhook_token, x_webhook_token
+    ):
+        raise HTTPException(status_code=401, detail="invalid webhook token")
+    message_id = body.get("message_id")
+    if not message_id:
+        raise HTTPException(status_code=400, detail="missing message_id")
+
+    try:
+        execution, created = apply_input(
+            db,
+            settings.webhook_tenant_id,
+            execution_id,
+            str(message_id),
+            approval_id=body.get("approval_id"),
+            decision=body.get("decision"),
+            response=body.get("response"),
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    signaled = False
+    if created:
+        try:
+            client = await get_client()
+            await client.get_workflow_handle(execution.workflow_id).signal(
+                "user_input", body
+            )
+            signaled = True
+        except Exception:  # noqa: BLE001
+            signaled = False
+    return {"status": "accepted", "deduped": not created, "signaled": signaled}
 
 
 @router.post("/github")

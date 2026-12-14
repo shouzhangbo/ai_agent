@@ -23,7 +23,7 @@
 | 助理 A0/A1 | ✅ | 入箱/路由/承诺/执行/草稿、飞书 Webhook、巡检、提醒、静默、日上限 |
 | 助理 A2–A4 | ⬜ | 未开始 |
 
-代码规模：约 8820 行；测试：**116 passed**（SQLite 单元/仓储 + ASGI 集成）。
+代码规模：约 9145 行；测试：**118 passed**（SQLite 单元/仓储 + ASGI 集成）。
 
 ## P1 云端内核
 
@@ -96,7 +96,7 @@
 |---|---|---|
 | 单元/仓储测试 | ✅ | 111 passed，SQLite |
 | ASGI 集成测试 | ✅ | `tests/test_api_integration.py`（执行/助理/Skill/调度/Profile/Workspace/MCP） |
-| 契约 API 补齐 | ✅ | `agent-profiles`、`workspaces`(列表/详情)、`mcp-servers`/`tools`、设备列表/工具/调用记录、执行列表/tasks/artifacts/events history、审批列表、调度 runs/pause/resume/trigger/PATCH |
+| 契约 API 补齐 | ✅ | `agent-profiles`(CRUD/PATCH)、`workspaces`(列表/详情)、`mcp-servers`(列表/详情)/`tools`、设备列表/详情/工具/调用记录、执行列表/tasks/artifacts/events history/审批、artifact 下载/预览、webhook 执行输入、调度 runs/pause/resume/trigger/PATCH |
 | 确定性静态门禁 | ✅ | `backend/scripts/check_determinism.py`、`make check-determinism`、`tests/test_determinism.py` |
 | 真实栈验收 | ⛔ | Docker Hub 镜像全部 MISSING，需 mirror/VPN/私有源 |
 | 真实 LLM/MCP 凭据验证 | ⬜ | `backend/.env` 配置后重启服务 |

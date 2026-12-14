@@ -71,6 +71,27 @@ def list_devices(
     ]
 
 
+@router.get("/v1/devices/{device_id}")
+def get_device(
+    device_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    device = device_repo.get_device(db, principal.tenant_id, device_id)
+    if device is None:
+        raise HTTPException(status_code=404, detail="device not found")
+    return {
+        "id": device.id,
+        "name": device.name,
+        "os": device.os,
+        "status": device.status,
+        "connector_version": device.connector_version,
+        "last_seen_at": device.last_seen_at.isoformat()
+        if device.last_seen_at
+        else None,
+    }
+
+
 @router.get("/v1/devices/{device_id}/invocations")
 def list_invocations(
     device_id: str,

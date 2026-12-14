@@ -132,6 +132,36 @@ def get_steps(
     ]
 
 
+@router.get("/artifacts/{artifact_id}/download")
+def download_artifact(
+    artifact_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    from app.services.artifacts import presigned_download_url
+
+    row = db.scalar(
+        select(Artifact).where(
+            Artifact.tenant_id == principal.tenant_id, Artifact.id == artifact_id
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="artifact not found")
+    url = presigned_download_url(row.object_key)
+    if url is None:
+        raise HTTPException(status_code=503, detail="object storage unavailable")
+    return {"url": url, "expires_in": 3600}
+
+
+@router.get("/artifacts/{artifact_id}/preview")
+def preview_artifact(
+    artifact_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    return download_artifact(artifact_id, principal, db)
+
+
 @router.get("/executions/{execution_id}/approvals")
 def list_approvals(
     execution_id: str,

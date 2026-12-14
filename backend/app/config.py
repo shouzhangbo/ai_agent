@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     object_store_access_key: str = "minio"
     object_store_secret_key: str = "minio123"
     object_store_bucket: str = "agent"
+    object_store_secure: bool = False
 
     llm_base_url: str = ""
     llm_api_key: str = ""
@@ -34,6 +35,7 @@ class Settings(BaseSettings):
     feishu_bot_secret: str = ""
     github_webhook_secret: str = ""
     webhook_token: str = ""
+    webhook_tenant_id: str = "tenant-1"
 
     scan_interval_seconds: float = 30.0
     scheduler_interval_seconds: float = 30.0

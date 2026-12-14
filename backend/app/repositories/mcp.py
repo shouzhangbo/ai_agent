@@ -29,6 +29,16 @@ def create_server(
     return server
 
 
+def get_server(
+    db: Session, tenant_id: str, server_id: str
+) -> McpServer | None:
+    return db.scalar(
+        select(McpServer).where(
+            McpServer.tenant_id == tenant_id, McpServer.id == server_id
+        )
+    )
+
+
 def list_servers(db: Session, tenant_id: str) -> list[McpServer]:
     return list(
         db.scalars(

@@ -83,6 +83,28 @@ def test_agent_profiles_and_workspaces():
     assert client.get("/v1/workspaces", headers=AUTH).status_code == 200
 
 
+def test_profile_patch_and_mcp_detail():
+    profile = client.post(
+        "/v1/agent-profiles", headers=AUTH, json={"name": "before"}
+    )
+    profile_id = profile.json()["id"]
+    patched = client.patch(
+        f"/v1/agent-profiles/{profile_id}", headers=AUTH, json={"name": "after"}
+    )
+    assert patched.status_code == 200
+    assert patched.json()["name"] == "after"
+
+    server = client.post(
+        "/v1/mcp-servers",
+        headers=AUTH,
+        json={"name": "detail", "endpoint": "https://example.com/mcp"},
+    )
+    server_id = server.json()["id"]
+    detail = client.get(f"/v1/mcp-servers/{server_id}", headers=AUTH)
+    assert detail.status_code == 200
+    assert detail.json()["name"] == "detail"
+
+
 def test_mcp_server_register_and_ssrf():
     ok = client.post(
         "/v1/mcp-servers",

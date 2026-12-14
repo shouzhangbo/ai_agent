@@ -43,6 +43,25 @@ def create_server(
     }
 
 
+@router.get("/mcp-servers/{server_id}")
+def get_server(
+    server_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    server = mcp_repo.get_server(db, principal.tenant_id, server_id)
+    if server is None:
+        raise HTTPException(status_code=404, detail="server not found")
+    return {
+        "id": server.id,
+        "name": server.name,
+        "endpoint": server.endpoint,
+        "transport": server.transport,
+        "health": server.health,
+        "capabilities": server.capabilities_json,
+    }
+
+
 @router.get("/mcp-servers")
 def list_servers(
     principal: Principal = Depends(get_principal),

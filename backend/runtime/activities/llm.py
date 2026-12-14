@@ -76,11 +76,15 @@ async def call_llm(req: dict[str, Any]) -> dict[str, Any]:
         )
     messages.append({"role": "user", "content": req.get("prompt", "")})
 
+    model_settings = req.get("model_settings") or {}
+    model = model_settings.get("model") or settings.llm_model
+    temperature = model_settings.get("temperature", 0)
+
     async with httpx.AsyncClient(timeout=60) as client:
         resp = await client.post(
             f"{settings.llm_base_url.rstrip('/')}/chat/completions",
             headers={"Authorization": f"Bearer {settings.llm_api_key}"},
-            json={"model": settings.llm_model, "messages": messages, "temperature": 0},
+            json={"model": model, "messages": messages, "temperature": temperature},
         )
         resp.raise_for_status()
         data = resp.json()

@@ -23,7 +23,7 @@
 | 助理 A0/A1 | ✅ | 入箱/路由/承诺/执行/草稿、飞书 Webhook、巡检、提醒、静默、日上限 |
 | 助理 A2–A4 | ⬜ | 未开始 |
 
-代码规模：约 9434 行；测试：**124 passed**（SQLite 单元/仓储 + ASGI 集成 + HTTP 分支）。
+代码规模：约 9458 行；测试：**124 passed**（SQLite 单元/仓储 + ASGI 集成 + HTTP 分支）。
 
 ## P1 云端内核
 
@@ -59,7 +59,7 @@
 | # | 任务 | 状态 | 备注 |
 |---|---|---|---|
 | P3-1 | Skill Registry（解析/校验/启停/渐进披露/脚本沙箱） | ✅ | `services/skills.py`、`services/skill_scripts.py`、`api/skills.py`、`0011_skill_files.py`、`tests/test_skill_scripts.py` | Docker `--network=none` 沙箱；真实镜像执行待环境 |
-| P3-2 | 上下文压缩 + 分层记忆 + 删除传播 | ✅ | `services/context.py`、`services/memory.py`、`services/agent_context.py`、`0010_memory_items.py`、`tests/test_agent_context.py` | 已接入 AgentRuntime（profile/skill/memory）；tombstone 删除 |
+| P3-2 | 上下文压缩 + 分层记忆 + 删除传播 | ✅ | `services/context.py`、`services/memory.py`、`services/agent_context.py`、`0010_memory_items.py`、`tests/test_agent_context.py` | 已接入 AgentRuntime（profile/skill/memory/模型配置）；tombstone 删除 |
 | P3-3 | Temporal Schedule + occurrence + 补跑 | ✅ | `services/scheduler.py`、`scheduler/main.py`、`0009_schedules.py` | 含 pause/resume/trigger/runs API；时区未应用 |
 | P3-4 | 预算 / 用量记账 | ✅ | `services/budget.py`、`runtime/activities/core.py`、`tests/test_budget.py` | LLM/工具调用已校验并记账 |
 | P3-5 | A1 运营完善（早报/日报模板、渠道重试） | ✅ | `services/assistant_brief.py`、`POST /v1/assistant/brief`、`tests/test_assistant_brief.py` | 渠道重试仍待做 |

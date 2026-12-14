@@ -56,6 +56,7 @@ class TaskWorkflow:
                 "tool_result": None,
                 "system": agent_context.get("system"),
                 "context_blocks": agent_context.get("context_blocks"),
+                "model_settings": agent_context.get("model_settings"),
             },
             retry_policy=RetryPolicy(maximum_attempts=2),
             start_to_close_timeout=timedelta(minutes=5),

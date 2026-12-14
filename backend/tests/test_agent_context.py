@@ -27,7 +27,11 @@ def make_session():
 def test_assemble_context_includes_profile_skill_memory():
     db = make_session()
     profile = agent_profiles.create_profile(
-        db, "t1", "writer", system_prompt="PROFILE_PROMPT"
+        db,
+        "t1",
+        "writer",
+        system_prompt="PROFILE_PROMPT",
+        model_config={"model": "m1", "temperature": 0.2},
     )
     skill = skills_repo.upsert(db, "t1", parse_skill_markdown(SKILL))
     memory.remember(db, "t1", "u1", "pref.format", "markdown")
@@ -42,6 +46,7 @@ def test_assemble_context_includes_profile_skill_memory():
     ctx = assemble_agent_context(db, "t1", execution.id)
 
     assert ctx["system"] == "PROFILE_PROMPT"
+    assert ctx["model_settings"]["model"] == "m1"
     joined = "\n".join(ctx["context_blocks"])
     assert "pref.format" in joined
     assert skill.id in ctx["skills_injected"]

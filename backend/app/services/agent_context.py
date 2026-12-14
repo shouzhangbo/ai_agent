@@ -56,6 +56,7 @@ def assemble_agent_context(
     return {
         "system": assembled["system"],
         "context_blocks": assembled["memory"] + assembled["skills"],
+        "model_settings": (profile.model_config if profile else None) or {},
         "skills_injected": injected,
         "skills_skipped": skipped,
         "dropped": assembled["dropped"],

@@ -1,0 +1,52 @@
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import McpServer, McpTool
+
+
+def create_server(
+    db: Session,
+    tenant_id: str,
+    name: str,
+    endpoint: str,
+    transport: str = "streamable_http",
+    auth_secret_ref: str | None = None,
+) -> McpServer:
+    server = McpServer(
+        id=str(uuid.uuid4()),
+        tenant_id=tenant_id,
+        name=name,
+        endpoint=endpoint,
+        transport=transport,
+        auth_secret_ref=auth_secret_ref,
+        health="unknown",
+    )
+    db.add(server)
+    db.commit()
+    db.refresh(server)
+    return server
+
+
+def list_servers(db: Session, tenant_id: str) -> list[McpServer]:
+    return list(
+        db.scalars(
+            select(McpServer)
+            .where(McpServer.tenant_id == tenant_id)
+            .order_by(McpServer.created_at.desc())
+        )
+    )
+
+
+def list_tools(
+    db: Session, tenant_id: str, server_id: str | None = None
+) -> list[McpTool]:
+    stmt = (
+        select(McpTool)
+        .join(McpServer, McpServer.id == McpTool.server_id)
+        .where(McpServer.tenant_id == tenant_id)
+    )
+    if server_id:
+        stmt = stmt.where(McpTool.server_id == server_id)
+    return list(db.scalars(stmt))

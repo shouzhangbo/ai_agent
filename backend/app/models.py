@@ -21,6 +21,22 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+class AgentProfile(Base):
+    __tablename__ = "agent_profiles"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uk_profile_name"),)
+    id = Column(String(36), primary_key=True)
+    tenant_id = Column(String(36), nullable=False, index=True)
+    name = Column(String(200), nullable=False)
+    description = Column(String(1000), nullable=True)
+    system_prompt = Column(Text, nullable=True)
+    model_config = Column(JSON, nullable=True)
+    tool_allowlist = Column(JSON, nullable=True)
+    budget_json = Column(JSON, nullable=True)
+    status = Column(String(32), nullable=False, default="active")
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
 class Tenant(Base):
     __tablename__ = "tenants"
     id = Column(String(36), primary_key=True)

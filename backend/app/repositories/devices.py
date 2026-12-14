@@ -90,6 +90,17 @@ def get_tool(
     )
 
 
+def list_devices(db: Session, tenant_id: str, limit: int = 100) -> list[Device]:
+    return list(
+        db.scalars(
+            select(Device)
+            .where(Device.tenant_id == tenant_id)
+            .order_by(Device.created_at.desc())
+            .limit(limit)
+        )
+    )
+
+
 def list_tools(db: Session, tenant_id: str, device_id: str) -> list[DeviceTool]:
     return list(
         db.scalars(

@@ -370,6 +370,7 @@ Relay 使用小批次和 `FOR UPDATE SKIP LOCKED`，避免多实例重复消费�
 | `handoffs` | id, tenant_id, execution_id, from_host, to_host, from_device_id, to_device_id, from_epoch, to_epoch, package_ref, package_sha256, package_json, status, created_at |
 | `memory_items` | id, tenant_id, principal_id, key, value_json, deleted_at, created_at, updated_at；unique(tenant_id, principal_id, key) |
 | `audit_logs` | id, tenant_id, principal_id, action, resource_type, resource_id, detail_json, created_at |
+| `agent_profiles` | id, tenant_id, name, description, system_prompt, model_config, tool_allowlist, budget_json, status；unique(tenant_id, name) |
 | `schedules` / `schedule_runs` | 见 §3.13 / §3.14 |
 
 ## 4. 租户隔离

@@ -1,11 +1,14 @@
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from app.auth import Principal, get_principal
+from app.db import get_db
 from app.device.gateway import DeviceGateway
+from app.repositories import devices as device_repo
 
 router = APIRouter()
 gateway = DeviceGateway()
@@ -46,6 +49,44 @@ async def device_connect(ws: WebSocket) -> None:
         pass
     finally:
         gateway.detach(tenant_id, device_id)
+
+
+@router.get("/v1/devices")
+def list_devices(
+    limit: int = Query(default=100, ge=1, le=500),
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    return [
+        {
+            "id": device.id,
+            "name": device.name,
+            "os": device.os,
+            "status": device.status,
+            "last_seen_at": device.last_seen_at.isoformat()
+            if device.last_seen_at
+            else None,
+        }
+        for device in device_repo.list_devices(db, principal.tenant_id, limit)
+    ]
+
+
+@router.get("/v1/devices/{device_id}/tools")
+def list_device_tools(
+    device_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    return [
+        {
+            "name": tool.tool_name,
+            "read_only": tool.read_only,
+            "require_approval": tool.require_approval,
+            "fingerprint": tool.fingerprint,
+            "enabled": tool.enabled,
+        }
+        for tool in device_repo.list_tools(db, principal.tenant_id, device_id)
+    ]
 
 
 class CallLocalToolRequest(BaseModel):

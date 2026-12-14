@@ -34,10 +34,13 @@ def check_outbound_url(
         return False, "credentials in url are not allowed"
     if parsed.scheme not in {"https", "http"}:
         return False, "only https is allowed"
-    if parsed.scheme == "http" and not allow_loopback_http:
-        return False, "http is not allowed"
     if not parsed.hostname:
         return False, "missing host"
-    if _is_blocked_host(parsed.hostname):
+
+    loopback = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+    if parsed.scheme == "http":
+        if not (allow_loopback_http and loopback):
+            return False, "http is not allowed"
+    elif _is_blocked_host(parsed.hostname):
         return False, "private or metadata host is blocked"
     return True, "ok"

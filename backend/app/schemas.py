@@ -47,3 +47,8 @@ class CancelRequest(BaseModel):
 
 class ResumeRequest(BaseModel):
     reason: str | None = None
+
+
+class RetryRequest(BaseModel):
+    reason: str | None = None
+    from_step: str | None = None

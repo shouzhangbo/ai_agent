@@ -23,6 +23,7 @@ from app.schemas import (
     ExecutionDetail,
     InputRequest,
     ResumeRequest,
+    RetryRequest,
 )
 from app.temporal import get_client
 
@@ -365,6 +366,55 @@ async def cancel(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
     return {"status": "CANCELLING"}
+
+
+@router.post("/executions/{execution_id}/retry", status_code=202)
+def retry_execution(
+    execution_id: str,
+    req: RetryRequest | None = None,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict:
+    try:
+        original = repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+
+    payload = original.input_json or {}
+    new_req = ExecutionCreateRequest(
+        workspace_id=original.workspace_id,
+        device_id=payload.get("device_id"),
+        prompt=original.prompt,
+        agent_profile_id=original.agent_profile_id,
+        input=payload.get("input"),
+        metadata={
+            "retried_from": execution_id,
+            "reason": req.reason if req else None,
+            "from_step": req.from_step if req else None,
+        },
+        max_duration_seconds=original.max_duration_seconds,
+    )
+    key = idempotency_key or f"retry:{execution_id}:{uuid.uuid4()}"
+    new_execution = repo.create_execution(
+        db, principal.tenant_id, principal.principal_id, new_req, key
+    )
+    audit.record(
+        db,
+        principal.tenant_id,
+        principal.principal_id,
+        "execution.retry",
+        "execution",
+        new_execution.id,
+        {"retried_from": execution_id},
+    )
+    return {
+        "execution": {
+            "id": new_execution.id,
+            "status": new_execution.status,
+            "retried_from": execution_id,
+        }
+    }
 
 
 @router.post("/executions/{execution_id}/input", status_code=202)

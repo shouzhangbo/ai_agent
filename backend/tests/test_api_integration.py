@@ -7,6 +7,7 @@ from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.models import Artifact
 from app.repositories import approvals as approval_repo
+from app.repositories import mcp as mcp_repo
 
 AUTH = {"Authorization": "Bearer dev:t1:u1"}
 
@@ -188,6 +189,59 @@ def test_webhook_execution_input_is_idempotent():
     )
     assert second.status_code == 200
     assert second.json()["deduped"] is True
+
+
+def test_retry_execution_creates_new_execution():
+    resp = client.post(
+        "/v1/executions",
+        headers={**AUTH, "Idempotency-Key": "retry-1"},
+        json={"prompt": "retry me"},
+    )
+    execution_id = resp.json()["execution"]["id"]
+    retried = client.post(
+        f"/v1/executions/{execution_id}/retry",
+        headers=AUTH,
+        json={"reason": "test"},
+    )
+    assert retried.status_code == 202
+    new_id = retried.json()["execution"]["id"]
+    assert new_id != execution_id
+    assert client.get(f"/v1/executions/{new_id}", headers=AUTH).status_code == 200
+
+
+def test_tool_invoke_endpoint(monkeypatch):
+    with SessionLocal() as db:
+        server = mcp_repo.create_server(
+            db, "t1", "invoke", "https://mcp.example/mcp"
+        )
+        mcp_repo.create_tool(db, server.id, "echo", "mcp:invoke:echo")
+
+    class _Resp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"result": {"content": [{"type": "text", "text": "ok"}]}}
+
+    class _Client:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return _Resp()
+
+    monkeypatch.setattr("app.services.mcp_invoke.httpx.AsyncClient", _Client)
+    result = client.post(
+        "/v1/tools/mcp:invoke:echo/invoke", headers=AUTH, json={"args": {}}
+    )
+    assert result.status_code == 200
+    assert result.json()["ok"] is True
 
 
 def test_schedule_pause_resume():

@@ -49,6 +49,45 @@ def list_servers(db: Session, tenant_id: str) -> list[McpServer]:
     )
 
 
+def create_tool(
+    db: Session,
+    server_id: str,
+    tool_name: str,
+    namespaced_name: str,
+    input_schema: dict | None = None,
+    output_schema: dict | None = None,
+    risk_level: str = "medium",
+    fingerprint: str = "",
+) -> McpTool:
+    tool = McpTool(
+        server_id=server_id,
+        tool_name=tool_name,
+        namespaced_name=namespaced_name,
+        input_schema=input_schema,
+        output_schema=output_schema,
+        risk_level=risk_level,
+        fingerprint=fingerprint,
+        enabled=True,
+    )
+    db.add(tool)
+    db.commit()
+    db.refresh(tool)
+    return tool
+
+
+def get_tool_with_server(
+    db: Session, tenant_id: str, namespaced_name: str
+):
+    return db.execute(
+        select(McpTool, McpServer)
+        .join(McpServer, McpServer.id == McpTool.server_id)
+        .where(
+            McpServer.tenant_id == tenant_id,
+            McpTool.namespaced_name == namespaced_name,
+        )
+    ).first()
+
+
 def list_tools(
     db: Session, tenant_id: str, server_id: str | None = None
 ) -> list[McpTool]:

@@ -3,9 +3,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.auth import Principal, get_principal
+from app.config import settings
 from app.db import get_db
 from app.repositories import mcp as mcp_repo
 from app.security.urls import check_outbound_url
+from app.services import audit
+from app.services.mcp_invoke import invoke_tool as invoke_mcp_tool
 
 router = APIRouter(prefix="/v1")
 
@@ -77,6 +80,39 @@ def list_servers(
         }
         for server in mcp_repo.list_servers(db, principal.tenant_id)
     ]
+
+
+class InvokeToolRequest(BaseModel):
+    args: dict = Field(default_factory=dict)
+
+
+@router.post("/tools/{namespaced_name}/invoke")
+async def invoke_tool(
+    namespaced_name: str,
+    req: InvokeToolRequest,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    if "operator" not in principal.roles and settings.app_env != "dev":
+        raise HTTPException(status_code=403, detail="operator role required")
+    row = mcp_repo.get_tool_with_server(db, principal.tenant_id, namespaced_name)
+    if row is None:
+        raise HTTPException(status_code=404, detail="tool not found")
+    tool, server = row
+    try:
+        result = await invoke_mcp_tool(server.endpoint, tool.tool_name, req.args)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"tool invocation failed: {exc}")
+    audit.record(
+        db,
+        principal.tenant_id,
+        principal.principal_id,
+        "tool.invoke",
+        "tool",
+        namespaced_name,
+        {"server_id": server.id},
+    )
+    return result
 
 
 @router.get("/tools")

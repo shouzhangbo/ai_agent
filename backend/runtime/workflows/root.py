@@ -183,6 +183,12 @@ class RootWorkflow:
                 )
                 return {"status": "REJECTED"}
 
+        agent_context = await workflow.execute_activity(
+            core.build_agent_context,
+            {"tenant_id": tenant_id, "execution_id": execution_id},
+            start_to_close_timeout=timedelta(seconds=30),
+        )
+
         tasks = (plan or {}).get("tasks") or []
         if len(tasks) > 1:
             return await self._run_dag(
@@ -206,6 +212,8 @@ class RootWorkflow:
                     "step": step,
                     "has_tool_result": has_tool_result,
                     "tool_result": tool_result,
+                    "system": agent_context.get("system"),
+                    "context_blocks": agent_context.get("context_blocks"),
                 },
                 retry_policy=RetryPolicy(maximum_attempts=2),
                 start_to_close_timeout=timedelta(minutes=5),

@@ -61,7 +61,11 @@ async def call_llm(req: dict[str, Any]) -> dict[str, Any]:
     if not (settings.llm_base_url and settings.llm_api_key):
         return _stub(req)
 
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    system_prompt = req.get("system") or SYSTEM_PROMPT
+    context_blocks = req.get("context_blocks") or []
+    if context_blocks:
+        system_prompt = system_prompt + "\n\n" + "\n\n".join(context_blocks)
+    messages = [{"role": "system", "content": system_prompt}]
     if req.get("has_tool_result"):
         messages.append(
             {

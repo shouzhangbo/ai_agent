@@ -62,6 +62,7 @@ def create_execution(
     execution = Execution(
         id=execution_id,
         tenant_id=tenant_id,
+        created_by=principal_id,
         workspace_id=req.workspace_id,
         workflow_id=workflow_id,
         workflow_version=settings.workflow_version,
@@ -100,6 +101,8 @@ def create_execution(
             payload_json={
                 "execution_id": execution_id,
                 "tenant_id": tenant_id,
+                "created_by": principal_id,
+                "agent_profile_id": req.agent_profile_id,
                 "device_id": req.device_id,
                 "prompt": req.prompt,
                 "input": req.input,

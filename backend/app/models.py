@@ -76,6 +76,7 @@ class Execution(Base):
     )
     id = Column(String(36), primary_key=True)
     tenant_id = Column(String(36), nullable=False, index=True)
+    created_by = Column(String(36), nullable=True)
     workspace_id = Column(String(36), nullable=True)
     schedule_run_id = Column(String(36), nullable=True)
     workflow_id = Column(String(255), nullable=False)

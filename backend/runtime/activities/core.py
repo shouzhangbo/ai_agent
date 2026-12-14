@@ -56,6 +56,14 @@ async def plan(inp: dict[str, Any]) -> dict[str, Any]:
 
 
 @activity.defn
+async def build_agent_context(req: dict[str, Any]) -> dict[str, Any]:
+    from app.services.agent_context import assemble_agent_context
+
+    with SessionLocal() as db:
+        return assemble_agent_context(db, req["tenant_id"], req["execution_id"])
+
+
+@activity.defn
 async def persist_plan(req: dict[str, Any]) -> None:
     with SessionLocal() as db:
         tasks_repo.create_plan(

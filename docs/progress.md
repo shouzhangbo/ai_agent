@@ -23,7 +23,7 @@
 | 助理 A0/A1 | ✅ | 入箱/路由/承诺/执行/草稿、飞书 Webhook、巡检、提醒、静默、日上限 |
 | 助理 A2–A4 | ⬜ | 未开始 |
 
-代码规模：约 9145 行；测试：**118 passed**（SQLite 单元/仓储 + ASGI 集成）。
+代码规模：约 9314 行；测试：**119 passed**（SQLite 单元/仓储 + ASGI 集成）。
 
 ## P1 云端内核
 
@@ -34,7 +34,7 @@
 | P1-3 | 配置与认证（dev/JWT） | ✅ | `backend/app/config.py`、`backend/app/auth.py`、`tests/test_auth.py` | JWT 未验签，生产需 JWKS |
 | P1-4 | MySQL 模型 + Alembic | ✅ | `backend/app/models.py`、`backend/alembic/versions/0001_initial.py` | |
 | P1-5 | 执行 API + Dispatcher + 幂等 | ✅ | `app/api/executions.py`、`app/repositories/executions.py`、`tests/test_recovery.py`、`tests/test_api_integration.py` | 含列表/tasks/artifacts/events history 与 ASGI 集成测试 |
-| P1-6 | Temporal Workflow/Activity + Worker | ✅ | `runtime/workflows/root.py`、`runtime/activities/core.py`、`worker/main.py` | |
+| P1-6 | Temporal Workflow/Activity + Worker | ✅ | `runtime/workflows/root.py`、`runtime/workflows/task.py`、`runtime/activities/core.py`、`worker/main.py` | 含 DAG、上下文装配 activity |
 | P1-7 | 真实 LLM（OpenAI 兼容） | 🟡 | `runtime/activities/llm.py`、`tests/test_llm_parse.py` | 未用真实 key 端到端验证 |
 | P1-8 | 真实 MCP（JSON-RPC tools/call） | 🟡 | `runtime/activities/mcp.py`、`tests/test_mcp_parse.py` | 未接真实 MCP Server |
 | P1-9 | Outbox + Relay + Redis 唤醒 SSE | 🟡 | `app/api/executions.py`、`relay/main.py` | DB 轮询兜底；Redis 集成未实跑 |
@@ -59,7 +59,7 @@
 | # | 任务 | 状态 | 备注 |
 |---|---|---|---|
 | P3-1 | Skill Registry（解析/校验/启停/渐进披露/脚本沙箱） | ✅ | `services/skills.py`、`services/skill_scripts.py`、`api/skills.py`、`0011_skill_files.py`、`tests/test_skill_scripts.py` | Docker `--network=none` 沙箱；真实镜像执行待环境 |
-| P3-2 | 上下文压缩 + 分层记忆 + 删除传播 | ✅ | `services/context.py`、`services/memory.py`、`0010_memory_items.py`、`tests/test_context.py`、`tests/test_memory.py` | 记忆持久化 + tombstone 删除 |
+| P3-2 | 上下文压缩 + 分层记忆 + 删除传播 | ✅ | `services/context.py`、`services/memory.py`、`services/agent_context.py`、`0010_memory_items.py`、`tests/test_agent_context.py` | 已接入 AgentRuntime（profile/skill/memory）；tombstone 删除 |
 | P3-3 | Temporal Schedule + occurrence + 补跑 | ✅ | `services/scheduler.py`、`scheduler/main.py`、`0009_schedules.py` | 含 pause/resume/trigger/runs API；时区未应用 |
 | P3-4 | 预算 / 用量记账 | ✅ | `services/budget.py`、`runtime/activities/core.py`、`tests/test_budget.py` | LLM/工具调用已校验并记账 |
 | P3-5 | A1 运营完善（早报/日报模板、渠道重试） | ✅ | `services/assistant_brief.py`、`POST /v1/assistant/brief`、`tests/test_assistant_brief.py` | 渠道重试仍待做 |

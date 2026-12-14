@@ -40,6 +40,11 @@ class TaskWorkflow:
         )
         await self._event(tenant_id, execution_id, "task_start", {"task": task_key})
 
+        agent_context = await workflow.execute_activity(
+            core.build_agent_context,
+            {"tenant_id": tenant_id, "execution_id": execution_id},
+            start_to_close_timeout=timedelta(seconds=30),
+        )
         resp = await workflow.execute_activity(
             core.llm_call,
             {
@@ -49,6 +54,8 @@ class TaskWorkflow:
                 "step": 0,
                 "has_tool_result": False,
                 "tool_result": None,
+                "system": agent_context.get("system"),
+                "context_blocks": agent_context.get("context_blocks"),
             },
             retry_policy=RetryPolicy(maximum_attempts=2),
             start_to_close_timeout=timedelta(minutes=5),

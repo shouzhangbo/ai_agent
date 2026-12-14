@@ -114,7 +114,7 @@ erDiagram
 - `(workspace_id, created_at DESC)`
 - `(status, updated_at)` 用于恢复扫描和超时任务
 
-> P2 增列：`host_type`、`host_device_id`、`host_epoch`、`suspended_at`（执行宿主与 epoch 栅栏）。
+> P2/P3 增列：`host_type`、`host_device_id`、`host_epoch`、`suspended_at`（执行宿主与 epoch 栅栏）；`created_by`（创建主体）。
 
 ### 3.5 `execution_steps`
 

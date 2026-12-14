@@ -1,0 +1,62 @@
+from sqlalchemy.orm import Session
+
+from app.repositories import agent_profiles as profile_repo
+from app.repositories import executions as exec_repo
+from app.repositories import skills as skills_repo
+from app.services import context as context_service
+from app.services import memory
+from app.services.skills import select_skill_blocks
+
+DEFAULT_SYSTEM = "你是云端 Agent，请根据目标自主使用工具完成任务。"
+DEFAULT_WINDOW = 128000
+SKILL_BUDGET_CHARS = 12000
+
+
+def assemble_agent_context(
+    db: Session, tenant_id: str, execution_id: str
+) -> dict:
+    execution = exec_repo.get_execution(db, tenant_id, execution_id)
+
+    profile = None
+    if execution.agent_profile_id:
+        profile = profile_repo.get_profile(
+            db, tenant_id, execution.agent_profile_id
+        )
+    system = (profile.system_prompt if profile else None) or DEFAULT_SYSTEM
+
+    principal_id = execution.created_by or "assistant"
+    memory_blocks = [
+        f"{item.key}: {item.value_json}"
+        for item in memory.list_active(db, tenant_id, principal_id)
+    ]
+
+    skill_dicts = [
+        {
+            "id": skill.id,
+            "name": skill.name,
+            "body": skill.body,
+            "content_hash": skill.content_hash,
+            "enabled": skill.enabled,
+        }
+        for skill in skills_repo.list_skills(db, tenant_id)
+        if skill.enabled
+    ]
+    skill_blocks, injected, skipped = select_skill_blocks(
+        skill_dicts, SKILL_BUDGET_CHARS
+    )
+
+    assembled = context_service.build_context(
+        system=system,
+        history=[],
+        memory_blocks=memory_blocks,
+        skill_blocks=skill_blocks,
+        tool_schema_chars=0,
+        window=DEFAULT_WINDOW,
+    )
+    return {
+        "system": assembled["system"],
+        "context_blocks": assembled["memory"] + assembled["skills"],
+        "skills_injected": injected,
+        "skills_skipped": skipped,
+        "dropped": assembled["dropped"],
+    }

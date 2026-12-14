@@ -22,6 +22,7 @@ async def main() -> None:
             core.append_event,
             core.understand,
             core.plan,
+            core.build_agent_context,
             core.persist_plan,
             core.set_task_status,
             core.llm_call,

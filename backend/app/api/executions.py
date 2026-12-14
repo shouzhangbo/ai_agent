@@ -132,6 +132,53 @@ def get_steps(
     ]
 
 
+@router.get("/executions/{execution_id}/approvals")
+def list_approvals(
+    execution_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    try:
+        repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    rows = approval_repo.list_for_execution(db, principal.tenant_id, execution_id)
+    return [
+        {
+            "id": row.id,
+            "status": row.status,
+            "question": row.question,
+            "response": row.response_json,
+            "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+        }
+        for row in rows
+    ]
+
+
+@router.get("/artifacts/{artifact_id}")
+def get_artifact(
+    artifact_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    row = db.scalar(
+        select(Artifact).where(
+            Artifact.tenant_id == principal.tenant_id, Artifact.id == artifact_id
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="artifact not found")
+    return {
+        "id": row.id,
+        "execution_id": row.execution_id,
+        "file_name": row.file_name,
+        "mime_type": row.mime_type,
+        "size_bytes": row.size_bytes,
+        "sha256": row.sha256,
+        "created_at": row.created_at.isoformat(),
+    }
+
+
 @router.get("/executions/{execution_id}/tasks")
 def get_tasks(
     execution_id: str,

@@ -143,6 +143,22 @@ def create_invocation(
     return invocation
 
 
+def list_invocations(
+    db: Session, tenant_id: str, device_id: str, limit: int = 100
+) -> list[LocalInvocation]:
+    return list(
+        db.scalars(
+            select(LocalInvocation)
+            .where(
+                LocalInvocation.tenant_id == tenant_id,
+                LocalInvocation.device_id == device_id,
+            )
+            .order_by(LocalInvocation.created_at.desc())
+            .limit(limit)
+        )
+    )
+
+
 def get_invocation(
     db: Session, tenant_id: str, request_id: str
 ) -> LocalInvocation | None:

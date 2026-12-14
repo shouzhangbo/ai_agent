@@ -1,8 +1,12 @@
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db import Base, engine
+from app.db import Base, SessionLocal, engine
 from app.main import app
+from app.models import Artifact
+from app.repositories import approvals as approval_repo
 
 AUTH = {"Authorization": "Bearer dev:t1:u1"}
 
@@ -95,6 +99,67 @@ def test_mcp_server_register_and_ssrf():
         json={"name": "m2", "endpoint": "http://localhost:9000"},
     )
     assert bad.status_code == 422
+
+
+def test_workspace_get_by_id():
+    workspace = client.post("/v1/workspaces", headers=AUTH, json={"name": "ws-get"})
+    workspace_id = workspace.json()["id"]
+    detail = client.get(f"/v1/workspaces/{workspace_id}", headers=AUTH)
+    assert detail.status_code == 200
+    assert detail.json()["id"] == workspace_id
+
+
+def test_approvals_and_artifact_metadata():
+    resp = client.post(
+        "/v1/executions",
+        headers={**AUTH, "Idempotency-Key": "it-k2"},
+        json={"prompt": "artifact"},
+    )
+    execution_id = resp.json()["execution"]["id"]
+
+    with SessionLocal() as db:
+        approval_repo.create_approval(db, "t1", execution_id, None, "ok?", {})
+        db.add(
+            Artifact(
+                id=str(uuid.uuid4()),
+                tenant_id="t1",
+                execution_id=execution_id,
+                object_key="artifacts/a.txt",
+                file_name="a.txt",
+                mime_type="text/plain",
+                size_bytes=3,
+            )
+        )
+        db.commit()
+
+    approvals = client.get(
+        f"/v1/executions/{execution_id}/approvals", headers=AUTH
+    )
+    assert approvals.status_code == 200
+    assert len(approvals.json()) == 1
+
+    with SessionLocal() as db:
+        artifact = db.query(Artifact).first()
+    detail = client.get(f"/v1/artifacts/{artifact.id}", headers=AUTH)
+    assert detail.status_code == 200
+    assert detail.json()["file_name"] == "a.txt"
+
+
+def test_schedule_patch():
+    resp = client.post(
+        "/v1/schedules",
+        headers=AUTH,
+        json={"name": "patch-me", "cron": "*/5 * * * *"},
+    )
+    schedule_id = resp.json()["id"]
+    patched = client.patch(
+        f"/v1/schedules/{schedule_id}",
+        headers=AUTH,
+        json={"name": "patched", "cron": "*/10 * * * *"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["name"] == "patched"
+    assert patched.json()["cron"] == "*/10 * * * *"
 
 
 def test_schedule_trigger_and_runs():

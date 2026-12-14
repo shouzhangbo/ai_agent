@@ -65,6 +65,41 @@ def list_schedules(
     return [_view(s) for s in schedule_repo.list_schedules(db, principal.tenant_id)]
 
 
+class ScheduleUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    cron: str | None = Field(default=None, min_length=1, max_length=128)
+    timezone: str | None = None
+    status: str | None = None
+
+
+@router.patch("/{schedule_id}")
+def update_schedule(
+    schedule_id: str,
+    req: ScheduleUpdateRequest,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    next_run_at = None
+    if req.cron:
+        try:
+            next_run_at = next_run(req.cron, utcnow())
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=422, detail=f"invalid cron: {exc}")
+    schedule = schedule_repo.update_schedule(
+        db,
+        principal.tenant_id,
+        schedule_id,
+        name=req.name,
+        cron=req.cron,
+        timezone=req.timezone,
+        status=req.status,
+        next_run_at=next_run_at,
+    )
+    if schedule is None:
+        raise HTTPException(status_code=404, detail="schedule not found")
+    return _view(schedule)
+
+
 @router.get("/{schedule_id}/runs")
 def list_runs(
     schedule_id: str,

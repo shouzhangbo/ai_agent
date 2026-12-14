@@ -42,6 +42,22 @@ def get_approval(db: Session, tenant_id: str, approval_id: str) -> Approval | No
     )
 
 
+def list_for_execution(
+    db: Session, tenant_id: str, execution_id: str, limit: int = 100
+) -> list[Approval]:
+    return list(
+        db.scalars(
+            select(Approval)
+            .where(
+                Approval.tenant_id == tenant_id,
+                Approval.execution_id == execution_id,
+            )
+            .order_by(Approval.created_at.desc())
+            .limit(limit)
+        )
+    )
+
+
 def decide(
     db: Session,
     tenant_id: str,

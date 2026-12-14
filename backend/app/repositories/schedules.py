@@ -114,6 +114,20 @@ def set_next_run(db: Session, schedule: Schedule, next_run_at: datetime) -> None
     db.commit()
 
 
+def update_schedule(
+    db: Session, tenant_id: str, schedule_id: str, **fields
+) -> Schedule | None:
+    schedule = get_schedule(db, tenant_id, schedule_id)
+    if schedule is None:
+        return None
+    for key, value in fields.items():
+        if value is not None:
+            setattr(schedule, key, value)
+    db.commit()
+    db.refresh(schedule)
+    return schedule
+
+
 def set_status(
     db: Session, tenant_id: str, schedule_id: str, status: str
 ) -> Schedule | None:

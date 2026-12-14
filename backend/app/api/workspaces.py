@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -45,3 +45,15 @@ def list_workspaces(
     return [
         _view(w) for w in workspace_repo.list_workspaces(db, principal.tenant_id)
     ]
+
+
+@router.get("/{workspace_id}")
+def get_workspace(
+    workspace_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    workspace = workspace_repo.get_workspace(db, principal.tenant_id, workspace_id)
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="workspace not found")
+    return _view(workspace)

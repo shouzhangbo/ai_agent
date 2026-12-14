@@ -71,6 +71,27 @@ def list_devices(
     ]
 
 
+@router.get("/v1/devices/{device_id}/invocations")
+def list_invocations(
+    device_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    return [
+        {
+            "request_id": row.request_id,
+            "tool_name": row.tool_name,
+            "status": row.status,
+            "execution_id": row.execution_id,
+            "created_at": row.created_at.isoformat(),
+        }
+        for row in device_repo.list_invocations(
+            db, principal.tenant_id, device_id, limit
+        )
+    ]
+
+
 @router.get("/v1/devices/{device_id}/tools")
 def list_device_tools(
     device_id: str,

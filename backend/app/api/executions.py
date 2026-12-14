@@ -3,7 +3,9 @@ import json
 import time
 import uuid
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -72,12 +74,18 @@ def list_executions(
     status_filter: str | None = Query(default=None, alias="status"),
     workspace_id: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None),
+    response: Response = None,
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> list[dict]:
-    rows = repo.list_executions(
-        db, principal.tenant_id, status_filter, workspace_id, limit
+    if cursor and repo.decode_cursor(cursor) is None:
+        raise HTTPException(status_code=422, detail="invalid cursor")
+    rows, next_cursor = repo.list_executions_page(
+        db, principal.tenant_id, status_filter, workspace_id, limit, cursor
     )
+    if next_cursor and response is not None:
+        response.headers["X-Next-Cursor"] = next_cursor
     return [
         {
             "id": row.id,
@@ -451,14 +459,30 @@ async def submit_input(
 @router.get("/executions/{execution_id}/events")
 def stream_events(
     execution_id: str,
+    after_seq: int | None = Query(default=None, ge=0),
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
-) -> StreamingResponse:
+) -> Any:
     try:
         repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
+
+    if after_seq is not None:
+        events = repo.list_events_after(
+            db, principal.tenant_id, execution_id, after_seq, 200
+        )
+        return [
+            {
+                "seq": event.seq,
+                "type": event.type,
+                "schemaVersion": event.schema_version,
+                "payload": event.payload_json,
+                "ts": event.created_at.isoformat(),
+            }
+            for event in events
+        ]
 
     after = int(last_event_id or 0)
 

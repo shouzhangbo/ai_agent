@@ -7,6 +7,7 @@ from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.models import Artifact
 from app.repositories import approvals as approval_repo
+from app.repositories import executions as exec_repo
 from app.repositories import mcp as mcp_repo
 
 AUTH = {"Authorization": "Bearer dev:t1:u1"}
@@ -189,6 +190,49 @@ def test_webhook_execution_input_is_idempotent():
     )
     assert second.status_code == 200
     assert second.json()["deduped"] is True
+
+
+def test_execution_list_cursor_pagination():
+    ids = []
+    for index in range(3):
+        resp = client.post(
+            "/v1/executions",
+            headers={**AUTH, "Idempotency-Key": f"page-{index}"},
+            json={"prompt": f"p{index}"},
+        )
+        ids.append(resp.json()["execution"]["id"])
+
+    first = client.get("/v1/executions?limit=2", headers=AUTH)
+    assert first.status_code == 200
+    assert len(first.json()) == 2
+    cursor = first.headers.get("X-Next-Cursor")
+    assert cursor
+
+    second = client.get(
+        f"/v1/executions?limit=2&cursor={cursor}", headers=AUTH
+    )
+    assert second.status_code == 200
+    assert len(second.json()) == 1
+    assert client.get("/v1/executions?cursor=bad", headers=AUTH).status_code == 422
+
+
+def test_events_after_seq_json_query():
+    resp = client.post(
+        "/v1/executions",
+        headers={**AUTH, "Idempotency-Key": "evq-1"},
+        json={"prompt": "events"},
+    )
+    execution_id = resp.json()["execution"]["id"]
+    with SessionLocal() as db:
+        exec_repo.append_event(db, "t1", execution_id, "phase_update", {"n": 1})
+        exec_repo.append_event(db, "t1", execution_id, "phase_update", {"n": 2})
+
+    events = client.get(
+        f"/v1/executions/{execution_id}/events?after_seq=0", headers=AUTH
+    )
+    assert events.status_code == 200
+    assert len(events.json()) == 2
+    assert events.json()[0]["seq"] == 1
 
 
 def test_retry_execution_creates_new_execution():

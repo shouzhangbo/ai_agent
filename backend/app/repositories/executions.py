@@ -1,9 +1,11 @@
+import base64
 import hashlib
 import json
 import uuid
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -153,6 +155,59 @@ def list_executions(
         stmt = stmt.where(Execution.workspace_id == workspace_id)
     stmt = stmt.order_by(Execution.created_at.desc()).limit(limit)
     return list(db.scalars(stmt))
+
+
+def encode_cursor(created_at: datetime, execution_id: str) -> str:
+    raw = json.dumps(
+        {"created_at": created_at.isoformat(), "id": execution_id}, sort_keys=True
+    )
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("utf-8")
+
+
+def decode_cursor(cursor: str) -> tuple[datetime, str] | None:
+    try:
+        data = json.loads(base64.urlsafe_b64decode(cursor.encode("utf-8")))
+        return datetime.fromisoformat(data["created_at"]), str(data["id"])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def list_executions_page(
+    db: Session,
+    tenant_id: str,
+    status: str | None = None,
+    workspace_id: str | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> tuple[list[Execution], str | None]:
+    stmt = select(Execution).where(Execution.tenant_id == tenant_id)
+    if status:
+        stmt = stmt.where(Execution.status == status)
+    if workspace_id:
+        stmt = stmt.where(Execution.workspace_id == workspace_id)
+    if cursor:
+        decoded = decode_cursor(cursor)
+        if decoded is not None:
+            before_created_at, before_id = decoded
+            stmt = stmt.where(
+                or_(
+                    Execution.created_at < before_created_at,
+                    and_(
+                        Execution.created_at == before_created_at,
+                        Execution.id < before_id,
+                    ),
+                )
+            )
+    stmt = stmt.order_by(
+        Execution.created_at.desc(), Execution.id.desc()
+    ).limit(limit + 1)
+    rows = list(db.scalars(stmt))
+    next_cursor = None
+    if len(rows) > limit:
+        rows = rows[:limit]
+        last = rows[-1]
+        next_cursor = encode_cursor(last.created_at, last.id)
+    return rows, next_cursor
 
 
 def list_steps(db: Session, tenant_id: str, execution_id: str) -> list[ExecutionStep]:

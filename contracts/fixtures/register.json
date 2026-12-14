@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "type": "register",
+  "messageId": "msg_reg",
+  "requestId": null,
+  "executionId": null,
+  "deviceId": null,
+  "epoch": null,
+  "traceId": "trace_reg",
+  "ts": "2026-12-14T10:00:00Z",
+  "payload": {
+    "deviceName": "hzb-mac",
+    "os": "darwin",
+    "connectorVersion": "1.0.0",
+    "protocolVersion": "1.0",
+    "tools": [
+      {
+        "name": "workspace-read",
+        "readOnly": true,
+        "requireApproval": false,
+        "fingerprint": "sha256:tool1",
+        "schemaHash": "sha256:schema1"
+      }
+    ],
+    "pendingRequestIds": ["req_01"]
+  }
+}

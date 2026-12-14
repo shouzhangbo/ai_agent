@@ -22,11 +22,11 @@
 |---|---|---|
 | `backend/app/agent/llm_client.py` | `steps/llm_client.py` | 保留 OpenAI 兼容调用、reasoning_content、usage；外包超时和幂等 |
 | `backend/app/agent/multimodal_client.py` | `steps/multimodal_client.py` | 保留多模态请求结构 |
-| `backend/app/runtime/audit.py` | `observability/audit.py` | 保留脱敏；改为 Postgres 审计写入 |
+| `backend/app/runtime/audit.py` | `observability/audit.py` | 保留脱敏；改为 MySQL 审计写入 |
 | `backend/app/tools/file_tool.py` | `tools/builtin/filesystem.py` | 保留 resolve + relative_to；增加符号链接和沙箱限制 |
 | `docs/sse-tags.md` | `docs/event-protocol.md` | 复用事件命名，统一 schemaVersion 和 seq |
 | `prompt_manager.py` 中 JSON 契约 | `planner/contracts.py` | 提取需求、计划和评估 schema，去除业务硬编码 |
-| `workspace_store.py` 产物清单概念 | `artifacts/` | 保留 manifest 思路，改为对象存储 + Postgres 元数据 |
+| `workspace_store.py` 产物清单概念 | `artifacts/` | 保留 manifest 思路，改为对象存储 + MySQL 元数据 |
 
 ### 2.2 只复用设计思想
 
@@ -43,13 +43,13 @@
 |---|---|---|
 | `graph.py` / `nodes.py` 直接执行 | 网络和工具副作用位于 workflow | 拆成纯 workflow + step |
 | `executor.py` 双循环 | 进程内循环，无法逐步恢复 | 每轮 LLM/tool 独立 step |
-| `state_store.py` resume | 任务级重置，已完成任务可能被重跑 | DBOS step 历史 |
-| `api/agent.py` `app.state.graph_tasks` | 任务只在当前进程 | DBOS workflow ID/handle |
+| `state_store.py` resume | 任务级重置，已完成任务可能被重跑 | Temporal activity 历史 |
+| `api/agent.py` `app.state.graph_tasks` | 任务只在当前进程 | Temporal workflow ID/handle |
 | `ConfirmationManager._pending` | asyncio.Future 内存状态 | durable message/event |
-| `sse_emitter.py` 内存 Queue | 无跨进程 fan-out | Postgres outbox + Redis |
+| `sse_emitter.py` 内存 Queue | 无跨进程 fan-out | MySQL outbox + Redis |
 | `command_runner.py` 直接 shell | 未沙箱 | 沙箱容器适配器 |
 | `tool_router.py` 1175 行 if 链 | 工具与内核耦合 | MCP registry + adapter |
-| SQLite 业务库 | 不适合多 Worker durable system DB | PostgreSQL |
+| SQLite 业务库 | 不适合多 Worker durable system DB | MySQL 8.0 |
 
 ## 4. 状态迁移
 
@@ -75,7 +75,7 @@
 ## 5. 推荐迁移顺序
 
 1. 建立新仓库和文档。
-2. 实现 Postgres schema、DBOS runtime 和事件。
+2. 实现 MySQL schema、Temporal runtime 和事件。
 3. 移植 LLM client 为 step。
 4. 移植文件安全和审计。
 5. 实现 MCP registry 和少量内置工具。

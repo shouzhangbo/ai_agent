@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "type": "error",
+  "messageId": "msg_err",
+  "requestId": "req_01",
+  "executionId": "exec_01",
+  "deviceId": "dev_01",
+  "epoch": 2,
+  "traceId": "trace_01",
+  "ts": "2026-12-14T10:02:00Z",
+  "payload": {
+    "code": "EPOCH_MISMATCH",
+    "message": "stale host",
+    "retryable": false,
+    "details": {}
+  }
+}

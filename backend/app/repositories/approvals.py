@@ -1,0 +1,66 @@
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import Approval, utcnow
+
+
+class NotFound(Exception):
+    pass
+
+
+def create_approval(
+    db: Session,
+    tenant_id: str,
+    execution_id: str,
+    step_id: str | None,
+    question: str | None,
+    input_schema: dict | None,
+) -> Approval:
+    approval = Approval(
+        id=str(uuid.uuid4()),
+        tenant_id=tenant_id,
+        execution_id=execution_id,
+        step_id=step_id,
+        status="WAITING",
+        question=question,
+        input_schema=input_schema,
+        created_at=utcnow(),
+    )
+    db.add(approval)
+    db.commit()
+    db.refresh(approval)
+    return approval
+
+
+def get_approval(db: Session, tenant_id: str, approval_id: str) -> Approval | None:
+    return db.scalar(
+        select(Approval).where(
+            Approval.tenant_id == tenant_id, Approval.id == approval_id
+        )
+    )
+
+
+def decide(
+    db: Session,
+    tenant_id: str,
+    approval_id: str,
+    decision: str,
+    response: dict | None = None,
+) -> Approval:
+    approval = get_approval(db, tenant_id, approval_id)
+    if approval is None:
+        raise NotFound("approval not found")
+    if approval.status != "WAITING":
+        return approval  # idempotent: only the first decision wins
+    status = (
+        "APPROVED"
+        if str(decision).lower() in {"approve", "approved", "yes"}
+        else "REJECTED"
+    )
+    approval.status = status
+    approval.response_json = response
+    approval.consumed_at = utcnow()
+    db.commit()
+    return approval

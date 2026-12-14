@@ -36,7 +36,7 @@
 | 422 | 业务输入无法理解 |
 | 429 | 限流或配额不足 |
 | 500 | 未预期内部错误 |
-| 503 | DBOS、数据库或 MCP 网关暂不可用 |
+| 503 | Temporal、数据库或 MCP 网关暂不可用 |
 
 ## 3. Executions
 
@@ -303,7 +303,7 @@ endpoint 必须通过 SSRF 策略校验，禁止访问元数据服务和未授�
 - API key 仅用于服务集成，绑定 tenant 和权限范围。
 - 按 principal、tenant、IP 三个维度限流。
 - SSE 连接数和每租户事件带宽受限。
-- 控制接口使用独立 DBOS client，不启动 workflow consumer。
+- 控制接口使用独立 Temporal client，不启动 workflow consumer。
 
 ## 10. OpenAPI 与兼容
 

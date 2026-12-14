@@ -23,13 +23,13 @@
 
 ### 2.2 集成测试
 
-使用真实 PostgreSQL 和 Redis：
+使用真实 MySQL 8.0 和 Redis：
 
 - Alembic migration。
 - repository 事务和 RLS。
 - outbox relay。
 - SSE 重放。
-- DBOS workflow/step 注册和恢复。
+- Temporal workflow/step 注册和恢复。
 - MCP mock server。
 
 ### 2.3 故障注入
@@ -38,7 +38,7 @@
 
 - Worker kill -9。
 - API kill -9。
-- Postgres 连接中断。
+- MySQL 连接中断。
 - Redis 清空。
 - MCP 超时和 5xx。
 - LLM 限流。
@@ -99,7 +99,7 @@
 - 两个 Scheduler 同时触发只创建一个 occurrence。
 - 重复 trigger 幂等。
 - 补跑窗口和最大次数生效。
-- Scheduler 崩溃后 DBOS schedule 可恢复。
+- Scheduler 崩溃后 Temporal schedule 可恢复。
 
 ## 5. 事件测试
 
@@ -147,7 +147,7 @@
 - API 创建/查询 P95。
 - Worker 队列吞吐和恢复时间。
 - 10k 事件执行的重放延迟。
-- 100 个并发执行下的 Postgres 锁和连接池。
+- 100 个并发执行下的 MySQL 锁和连接池。
 - MCP 高延迟下的 Worker 资源占用。
 - SSE 慢客户端对 API 的影响。
 

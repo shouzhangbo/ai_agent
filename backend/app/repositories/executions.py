@@ -1,0 +1,224 @@
+import hashlib
+import json
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models import (
+    Event,
+    Execution,
+    ExecutionStep,
+    IdempotencyRecord,
+    Outbox,
+    WorkflowDispatch,
+    utcnow,
+)
+from app.schemas import ExecutionCreateRequest
+
+
+class NotFound(Exception):
+    pass
+
+
+class IdempotencyConflict(Exception):
+    pass
+
+
+def _hash(req: ExecutionCreateRequest) -> str:
+    payload = json.dumps(req.model_dump(), sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def create_execution(
+    db: Session,
+    tenant_id: str,
+    principal_id: str,
+    req: ExecutionCreateRequest,
+    idempotency_key: str,
+) -> Execution:
+    request_hash = _hash(req)
+    existing = db.scalar(
+        select(IdempotencyRecord).where(
+            IdempotencyRecord.tenant_id == tenant_id,
+            IdempotencyRecord.operation == "create_execution",
+            IdempotencyRecord.idempotency_key == idempotency_key,
+        )
+    )
+    if existing is not None:
+        if existing.request_hash != request_hash:
+            raise IdempotencyConflict("idempotency key reused with different request")
+        if existing.execution_id:
+            execution = db.get(Execution, existing.execution_id)
+            if execution is not None:
+                return execution
+
+    execution_id = str(uuid.uuid4())
+    workflow_id = f"exec:{tenant_id}:{execution_id}"
+    now = utcnow()
+
+    execution = Execution(
+        id=execution_id,
+        tenant_id=tenant_id,
+        workspace_id=req.workspace_id,
+        workflow_id=workflow_id,
+        workflow_version=settings.workflow_version,
+        application_version=settings.application_version,
+        status="PENDING",
+        prompt=req.prompt,
+        input_json={"input": req.input, "metadata": req.metadata},
+        agent_profile_id=req.agent_profile_id,
+        max_duration_seconds=req.max_duration_seconds,
+        last_event_seq=0,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(execution)
+
+    db.add(
+        IdempotencyRecord(
+            id=str(uuid.uuid4()),
+            tenant_id=tenant_id,
+            execution_id=execution_id,
+            operation="create_execution",
+            idempotency_key=idempotency_key,
+            request_hash=request_hash,
+            status="succeeded",
+            created_at=now,
+        )
+    )
+
+    db.add(
+        WorkflowDispatch(
+            id=str(uuid.uuid4()),
+            tenant_id=tenant_id,
+            kind="execution_start",
+            aggregate_id=execution_id,
+            workflow_id=workflow_id,
+            payload_json={
+                "execution_id": execution_id,
+                "tenant_id": tenant_id,
+                "device_id": req.device_id,
+                "prompt": req.prompt,
+                "input": req.input,
+                "workflow_version": settings.workflow_version,
+                "application_version": settings.application_version,
+            },
+            status="pending",
+            created_at=now,
+        )
+    )
+    db.commit()
+    return execution
+
+
+def get_execution(db: Session, tenant_id: str, execution_id: str) -> Execution:
+    execution = db.scalar(
+        select(Execution).where(
+            Execution.tenant_id == tenant_id, Execution.id == execution_id
+        )
+    )
+    if execution is None:
+        raise NotFound("execution not found")
+    return execution
+
+
+def get_execution_by_workflow(db: Session, tenant_id: str, workflow_id: str) -> Execution:
+    execution = db.scalar(
+        select(Execution).where(
+            Execution.tenant_id == tenant_id, Execution.workflow_id == workflow_id
+        )
+    )
+    if execution is None:
+        raise NotFound("execution not found")
+    return execution
+
+
+def list_steps(db: Session, tenant_id: str, execution_id: str) -> list[ExecutionStep]:
+    return list(
+        db.scalars(
+            select(ExecutionStep)
+            .where(
+                ExecutionStep.tenant_id == tenant_id,
+                ExecutionStep.execution_id == execution_id,
+            )
+            .order_by(ExecutionStep.created_at)
+        )
+    )
+
+
+def list_events_after(
+    db: Session, tenant_id: str, execution_id: str, after_seq: int, limit: int = 200
+) -> list[Event]:
+    return list(
+        db.scalars(
+            select(Event)
+            .where(
+                Event.tenant_id == tenant_id,
+                Event.execution_id == execution_id,
+                Event.seq > after_seq,
+            )
+            .order_by(Event.seq)
+            .limit(limit)
+        )
+    )
+
+
+def append_event(
+    db: Session,
+    tenant_id: str,
+    execution_id: str,
+    event_type: str,
+    payload: dict[str, Any],
+    trace_id: str | None = None,
+) -> int:
+    execution = db.scalar(
+        select(Execution)
+        .where(Execution.tenant_id == tenant_id, Execution.id == execution_id)
+        .with_for_update()
+    )
+    if execution is None:
+        raise NotFound("execution not found")
+    seq = int(execution.last_event_seq or 0) + 1
+    execution.last_event_seq = seq
+    execution.updated_at = utcnow()
+
+    event = Event(
+        tenant_id=tenant_id,
+        execution_id=execution_id,
+        seq=seq,
+        type=event_type,
+        schema_version=1,
+        payload_json=payload,
+        trace_id=trace_id,
+        created_at=utcnow(),
+    )
+    db.add(event)
+    db.flush()
+    db.add(Outbox(event_id=event.id, attempts=0))
+    db.commit()
+    return seq
+
+
+def set_status(
+    db: Session,
+    tenant_id: str,
+    execution_id: str,
+    status: str,
+    **patch: Any,
+) -> Execution:
+    execution = db.scalar(
+        select(Execution)
+        .where(Execution.tenant_id == tenant_id, Execution.id == execution_id)
+        .with_for_update()
+    )
+    if execution is None:
+        raise NotFound("execution not found")
+    execution.status = status
+    for key, value in patch.items():
+        setattr(execution, key, value)
+    execution.updated_at = utcnow()
+    db.commit()
+    return execution

@@ -9,7 +9,7 @@
 - IM、Webhook 和外部系统消费。
 - 审计和故障诊断。
 
-PostgreSQL `events` 表是事实来源；Redis Streams 只是实时分发通道。
+MySQL 的 `events` 表是事实来源；Redis Streams 只是实时分发通道。
 
 ## 2. 事件信封
 
@@ -69,6 +69,7 @@ data: {"schemaVersion":1,"eventId":"...","executionId":"...","seq":42,"type":"ph
 | 重放与恢复 | `replay`, `replay_done`, `execution_resumed`, `execution_paused`, `execution_cancelled` |
 | 调度 | `schedule_triggered`, `schedule_skipped`, `schedule_failed` |
 | 多 Agent | `subagent_started`, `subagent_finished`, `subagent_failed` |
+| 助理 | `assistant_triggered`, `commitment_detected`, `reminder_due`, `draft_proposed`, `assistant_ignored` |
 
 旧项目 `docs/sse-tags.md` 中已有 23 个事件可作为兼容参考，但新协议统一使用 `schemaVersion`，不复制旧的异构字段。
 
@@ -102,10 +103,10 @@ FOR UPDATE SKIP LOCKED
 
 SSE 网关启动时：
 
-1. 从 Postgres 按 `after_seq` 重放。
+1. 从 MySQL 按 `after_seq` 重放。
 2. 获取当前最大 seq `S`。
 3. 从 Redis Stream 消费并过滤 `seq > S`。
-4. 周期性用 Postgres 最大 seq 校正。
+4. 周期性用 MySQL 最大 seq 校正。
 5. 对重复 seq 去重。
 
 这样即使重放与实时订阅之间有窗口，也不会漏事件。
@@ -117,7 +118,7 @@ SSE 网关启动时：
 - `tool_call_start` 必定早于对应 `tool_call_end`。
 - `task_end` 不早于其所有 step 事件。
 - `agent_done` 是最后一条业务事件。
-- 事件发布可能延迟，但不会在 Postgres 中乱序。
+- 事件发布可能延迟，但不会在 MySQL 中乱序。
 
 ## 7. 重放
 
@@ -127,7 +128,7 @@ SSE 网关启动时：
 - ID 小于保留窗口：返回 `410 EVENT_HISTORY_EXPIRED`，客户端可改为查询摘要。
 - 同一 seq 不同 eventId：视为数据损坏，记录告警并拒绝继续。
 
-Redis 清空不影响重放，因为历史在 Postgres。
+Redis 清空不影响重放，因为历史在 MySQL。
 
 ## 8. 背压与限流
 

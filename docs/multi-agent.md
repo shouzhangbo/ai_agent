@@ -64,7 +64,7 @@ DAG Scheduler 在 Root Workflow 中运行，只做确定性计算：
 7. 将结果写入 app 投影和事件，但后续分支只使用 workflow 输入与持久化 step/handle 结果。
 8. 全部完成后进入 aggregate。
 
-app schema 的 task status 用于查询和审计，不作为恢复重放时的调度事实来源。首期可使用 DBOS enqueue + workflow handle 实现父子协作。
+app schema 的 task status 用于查询和审计，不作为恢复重放时的调度事实来源。首期使用 Temporal child workflow + handle 实现父子协作。
 
 ## 4. 子 Agent 隔离
 
@@ -114,13 +114,13 @@ app schema 的 task status 用于查询和审计，不作为恢复重放时的�
 
 父取消时：
 
-1. Root 读取所有未完成子工作流 ID；若 Root 已暂停且 DBOS 运行时为 CANCELLED，则由 Pause Controller 读取同一持久化关系。
+1. Root 读取所有未完成子工作流 ID；若 Root 正在暂停等待，先发送 resume 唤醒，再通过 Temporal cancellation scope 传播取消。
 2. 标记任务 CANCELLING。
 3. 向每个子工作流发送取消或调用框架取消。
 4. 子工作流在下一个 step 边界停止。
 5. 父等待子任务清理，再置 CANCELLED。
 
-如果使用 DBOS 递归取消，可以传递 `cancel_children=True`；若子工作流通过队列启动而非框架 child，则应用层负责遍历传播。
+子工作流通过 Temporal child workflow 启动时，父级取消由 cancellation scope 自动传播；若子工作流通过独立 task queue 启动而非 child，则应用层负责遍历发送取消。
 
 ## 8. 恢复
 
@@ -151,7 +151,7 @@ app schema 的 task status 用于查询和审计，不作为恢复重放时的�
 LangGraph 可以作为单个 Agent 内部纯计算循环的可选实现，但不能替代持久化 DAG 调度器。若使用：
 
 - 每个 node 只做纯转换。
-- 外部调用放到 DBOS step。
+- 外部调用放到 Temporal activity。
 - 不依赖 LangGraph checkpointer 承担跨重启真相。
 - 首期可以不引入 LangGraph，直接使用普通 Python 状态机，降低复杂度。
 

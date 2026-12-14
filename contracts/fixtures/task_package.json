@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "executionId": "exec_01",
+  "traceId": "trace_01",
+  "epoch": 3,
+  "createdAt": "2026-12-14T11:00:00Z",
+  "producer": {
+    "hostType": "local",
+    "deviceId": "dev_01",
+    "connectorVersion": "1.0.0"
+  },
+  "goal": "生成季度报告",
+  "constraints": ["只读外部数据"],
+  "acceptance": ["覆盖 3 个维度", "附来源"],
+  "plan": {
+    "version": 2,
+    "tasks": [{ "key": "collect", "title": "收集数据" }]
+  },
+  "progress": {
+    "completed": ["collect"],
+    "current": "write",
+    "evidence": [
+      { "step": "collect", "ref": "art_01", "refType": "artifact", "fetchable": true }
+    ]
+  },
+  "context": {
+    "systemPromptRef": "profile:writer:v3",
+    "taskStateRef": "snap:01",
+    "historySummaryRef": "sum:01",
+    "tokenUsage": { "used": 42000, "left": 58000 }
+  },
+  "memoryRefs": ["mem:project:q4"],
+  "artifactRefs": ["art_01"],
+  "approvals": [{ "approvalId": "apr_01", "status": "approved", "toolFingerprint": "sha256:tool2" }]
+}

@@ -13,7 +13,7 @@ Accepted
 - 使用 Docker Compose 部署。
 - API、Worker、Scheduler、MCP Gateway、Relay 分进程，但共享代码仓库。
 - 不引入 Kubernetes、服务网格和微服务拆分。
-- PostgreSQL、Redis、MinIO、OTel Collector 作为基础组件。
+- MySQL 8.0、Redis、MinIO、OTel Collector 作为基础组件。
 - 通过清晰模块边界保留未来拆分能力。
 
 ## Consequences
@@ -22,7 +22,7 @@ Accepted
 
 - 部署和调试简单。
 - 故障域少，适合小团队。
-- 与 DBOS + Postgres 的运维模型匹配。
+- 与 Temporal + MySQL 的运维模型匹配。
 - 能更快完成恢复、MCP 和多 Agent 核心能力。
 
 ### Negative

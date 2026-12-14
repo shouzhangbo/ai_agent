@@ -1,0 +1,59 @@
+from datetime import datetime, timedelta
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import app.models  # noqa: F401
+from app.db import Base
+from app.models import Execution
+from app.repositories import schedules as schedule_repo
+from app.services.scheduler import next_run, run_due_schedules
+
+
+def make_session():
+    engine = create_engine(
+        "sqlite://",
+        poolclass=StaticPool,
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine, expire_on_commit=False)()
+
+
+def test_next_run_is_in_future():
+    base = datetime(2026, 12, 14, 10, 0, 0)
+    assert next_run("*/5 * * * *", base) > base
+
+
+def test_occurrence_dedupe():
+    db = make_session()
+    schedule = schedule_repo.create_schedule(
+        db, "t1", "daily", "*/5 * * * *", "UTC", {"prompt": "x"}, None, None,
+        datetime(2026, 12, 14, 10, 0, 0),
+    )
+    first = schedule_repo.claim_occurrence(
+        db, "t1", schedule.id, datetime(2026, 12, 14, 10, 0, 0), "occ-1"
+    )
+    second = schedule_repo.claim_occurrence(
+        db, "t1", schedule.id, datetime(2026, 12, 14, 10, 0, 0), "occ-1"
+    )
+    assert first is not None
+    assert second is None
+
+
+def test_run_due_schedule_creates_execution():
+    db = make_session()
+    now = datetime(2026, 12, 14, 10, 5, 0)
+    schedule = schedule_repo.create_schedule(
+        db, "t1", "daily", "*/5 * * * *", "UTC", {"prompt": "生成日报"}, None, None,
+        now - timedelta(minutes=1),
+    )
+    result = run_due_schedules(db, now=now)
+    assert result["triggered"] == 1
+
+    db.refresh(schedule)
+    assert schedule.next_run_at is not None and schedule.next_run_at > now
+    runs = schedule_repo.list_schedules(db, "t1")
+    assert any(s.id == schedule.id for s in runs)
+    assert db.query(Execution).count() == 1

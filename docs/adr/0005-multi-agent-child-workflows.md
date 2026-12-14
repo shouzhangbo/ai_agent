@@ -34,7 +34,7 @@ Accepted
 
 ### Neutral
 
-- 首期可使用 DBOS enqueue + handle，不强制依赖某一 child API。
+- 首期可使用 Temporal child workflow + handle，不强制依赖某一 child API。
 - 汇总只消费结构化结果和 artifact 引用。
 
 ## Alternatives Considered
@@ -53,5 +53,5 @@ Accepted
 
 ## References
 
-- https://docs.dbos.dev/python/tutorials/queue-tutorial
-- https://docs.dbos.dev/python/reference/contexts
+- https://docs.temporal.io/develop/python/core-application#child-workflows
+- https://docs.temporal.io/develop/python/core-application

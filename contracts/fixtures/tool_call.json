@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "type": "tool_call",
+  "messageId": "msg_01",
+  "requestId": "req_01",
+  "executionId": "exec_01",
+  "deviceId": "dev_01",
+  "epoch": 1,
+  "traceId": "trace_01",
+  "ts": "2026-12-14T10:00:00Z",
+  "payload": {
+    "tool": "workspace-read",
+    "toolFingerprint": "sha256:abc",
+    "args": { "path": "README.md" },
+    "deadlineMs": 10000,
+    "idempotencyKey": "exec_01:step_01"
+  }
+}

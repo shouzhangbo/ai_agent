@@ -77,13 +77,13 @@
 |---|---|
 | 恢复 | 已完成 step 在 Worker  kill -9、API 重启和部署滚动重启后不重跑 |
 | 长时运行 | 单次执行默认可运行 30 天，可通过工作流参数调整 |
-| 事件 | Postgres 提交后 API 可查询；正常网络下 SSE 延迟 P95 < 2 秒 |
+| 事件 | MySQL 提交后 API 可查询；正常网络下 SSE 延迟 P95 < 2 秒 |
 | API | 创建/查询接口 P95 < 300ms，不含排队和 LLM 时间 |
 | 并发 | 首期每租户默认最多 20 个运行执行、每个执行最多 8 个并发子 Agent |
 | 调度 | cron 调度精度目标 ±10 秒，允许配置补跑窗口 |
 | 安全 | 全链路 TLS、租户隔离、最小权限、密钥不明文入库、命令沙箱 |
 | 可观测性 | 每个 execution/step/tool invocation 可通过 trace 串联 |
-| 备份 | Postgres 每日全量 + 持续 WAL，对象存储版本化 |
+| 备份 | MySQL 每日全量 + binlog 增量，对象存储版本化 |
 | RPO/RTO | 首期目标 RPO <= 15 分钟，RTO <= 60 分钟 |
 
 > 性能数字是首期工程目标，不是未经压测的承诺。上线前按实际 LLM、MCP 和文件负载重新标定。
@@ -95,7 +95,7 @@
 - 不在 HTTP 请求中持有数小时的工作流。
 - 不要求恢复一个正在执行且无法幂等的第三方请求；只能保证其前后边界可恢复。
 - 首期不提供可视化 DAG 编辑器，先支持 JSON/YAML 和 Planner 输出。
-- 首期不将旧项目的 SQLite 执行状态直接转换为 DBOS 工作流历史。
+- 首期不将旧项目的 SQLite 执行状态直接转换为 Temporal 工作流历史。
 
 ## 5. 验收场景
 
@@ -132,7 +132,7 @@
 1. 执行产生 100 条事件。
 2. 客户端使用 `Last-Event-ID` 断线重连。
 3. 不重复、不漏事件，最终进入实时推送。
-4. Redis 清空后事件仍可从 Postgres 重放。
+4. Redis 清空后事件仍可从 MySQL 重放。
 
 ## 6. 明确不做
 
@@ -140,13 +140,13 @@
 - 不承诺任意第三方 API 的 exactly-once。
 - 首期不迁移旧项目的进行中执行。
 - 首期不提供面向不可信用户的任意宿主机 Shell。
-- 首期不引入 Temporal 和 DBOS 双运行时。
+- 首期只采用 Temporal 一套 durable runtime，不叠加其他工作流引擎。
 
 ## 7. 实施路线
 
 | 阶段 | 周期参考 | 交付 |
 |---|---|---|
-| M0 架构落地 | 1 周 | 仓库骨架、配置、PostgreSQL、迁移、CI |
+| M0 架构落地 | 1 周 | 仓库骨架、配置、MySQL 8.0、迁移、CI |
 | M1 Durable Kernel | 2 周 | Workflow/Step、事件、恢复、取消、SSE |
 | M2 Agent Runtime | 2 周 | LLM step、Planner、DAG、工具循环、HITL |
 | M3 MCP 与多 Agent | 2 周 | MCP registry/pool、子工作流、并发和汇总 |

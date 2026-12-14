@@ -61,7 +61,7 @@ API、workflow、step、MCP、LLM 和对象存储调用通过 OpenTelemetry cont
 - 请求量、P95/P99 延迟、错误率。
 - SSE 连接数、重连率、事件延迟。
 - 限流拒绝数。
-- DBOS 控制调用延迟和失败。
+- Temporal 控制调用延迟和失败。
 
 ### 4.2 Workflow
 
@@ -84,7 +84,7 @@ API、workflow、step、MCP、LLM 和对象存储调用通过 OpenTelemetry cont
 
 - outbox 未发布数量和最老事件年龄。
 - Redis Stream lag。
-- Postgres 连接、慢查询、锁等待。
+- MySQL 连接、慢查询、锁等待。
 - 对象存储错误和容量。
 
 ### 4.5 成本
@@ -100,10 +100,10 @@ API、workflow、step、MCP、LLM 和对象存储调用通过 OpenTelemetry cont
 |---|---|
 | Worker 无健康实例 | 持续 1 分钟 |
 | outbox 最老事件 > 60 秒 | 5 分钟 |
-| DBOS 恢复失败 | 任意发生 |
+| Temporal 恢复失败 | 任意发生 |
 | 执行失败率突增 | 5 分钟窗口 > 10% |
 | MCP 错误率 | 5 分钟 > 20% |
-| Postgres 磁盘 | > 75% |
+| MySQL 磁盘 | > 75% |
 | 备份失败 | 任意发生 |
 | 调度错过 | occurrence 延迟 > 2 分钟 |
 
@@ -113,22 +113,22 @@ API、workflow、step、MCP、LLM 和对象存储调用通过 OpenTelemetry cont
 
 ### 6.1 Worker 全部不可用
 
-1. 检查 Worker health 和 DBOS system schema 连接。
-2. 检查 Postgres 锁和连接池。
+1. 检查 Worker health 和 Temporal 持久化库连接。
+2. 检查 MySQL 锁和连接池。
 3. 恢复至少一个 Worker。
 4. 观察恢复次数和失败队列。
 5. 对 RESULT_UNKNOWN 执行人工核查。
 
 ### 6.2 事件不实时
 
-1. 检查 Postgres events/outbox 是否继续增长。
+1. 检查 MySQL events/outbox 是否继续增长。
 2. 检查 Relay 健康和 Redis。
-3. Redis 故障时确认 SSE 已退化到 Postgres 轮询。
+3. Redis 故障时确认 SSE 已退化到 MySQL 轮询。
 4. 恢复 Redis 后确认 lag 归零。
 
 ### 6.3 定时任务未触发
 
-1. 检查 app schedule 和 DBOS schedule 状态。
+1. 检查 app schedule 和 Temporal schedule 状态。
 2. 检查 Scheduler 健康和时区。
 3. 检查 occurrence 是否已被占用。
 4. 手动触发并记录审计。
@@ -153,7 +153,7 @@ API、workflow、step、MCP、LLM 和对象存储调用通过 OpenTelemetry cont
 仅 operator 可访问：
 
 - 执行 step 列表。
-- DBOS workflow history 摘要。
+- Temporal workflow history 摘要。
 - outbox lag。
 - MCP server 健康。
 - schedule occurrence。

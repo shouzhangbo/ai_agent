@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "type": "handoff_request",
+  "messageId": "msg_handoff",
+  "requestId": "req_handoff",
+  "executionId": "exec_01",
+  "deviceId": "dev_01",
+  "epoch": 3,
+  "traceId": "trace_01",
+  "ts": "2026-12-14T11:00:00Z",
+  "payload": {
+    "fromHost": "local",
+    "toHost": "cloud",
+    "fromEpoch": 3,
+    "toEpoch": 4,
+    "packageRef": "s3://packages/exec_01/epoch-3.json",
+    "packageSha256": "sha256:package",
+    "quiesced": true,
+    "inflight": []
+  }
+}

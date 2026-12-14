@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "type": "approval_request",
+  "messageId": "msg_apr",
+  "requestId": "req_02",
+  "executionId": "exec_01",
+  "deviceId": "dev_01",
+  "epoch": 1,
+  "traceId": "trace_01",
+  "ts": "2026-12-14T10:01:00Z",
+  "payload": {
+    "approvalId": "apr_01",
+    "requestId": "req_02",
+    "tool": "workspace-create",
+    "toolFingerprint": "sha256:tool2",
+    "preview": { "path": "src/a.ts", "diff": "+hello" },
+    "expiresAt": "2026-12-14T10:06:00Z"
+  }
+}

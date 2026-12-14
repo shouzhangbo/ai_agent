@@ -1,4 +1,4 @@
-# ADR-0004: 事件使用 Postgres outbox + Redis Streams
+# ADR-0004: 事件使用 MySQL outbox + Redis Streams
 
 ## Status
 
@@ -10,11 +10,11 @@ Accepted
 
 ## Decision
 
-- PostgreSQL `events` 是事件事实来源。
+- MySQL 8.0 `events` 是事件事实来源。
 - 写事件与 outbox 在同一事务提交。
 - Relay 将 outbox 发布到 Redis Streams。
-- SSE 网关先重放 Postgres，再消费 Redis，并用 Postgres seq 校正。
-- Redis 可清空，功能退化为 Postgres 轮询。
+- SSE 网关先重放 MySQL，再消费 Redis，并用 MySQL seq 校正。
+- Redis 可清空，功能退化为 MySQL 轮询。
 
 ## Consequences
 
@@ -34,11 +34,11 @@ Accepted
 
 ### Neutral
 
-- DBOS workflow stream 可用于补充，但不作为唯一业务事件来源。
+- Temporal 内部历史可用于补充，但不作为唯一业务事件来源。
 
 ## Alternatives Considered
 
-### 仅 DBOS stream
+### 仅 Temporal 内部历史
 
 持久化能力强，但业务保留、权限查询和多 API 消费仍需额外层；step 级写入为 at-least-once。
 
@@ -52,4 +52,4 @@ Accepted
 
 ## References
 
-- https://docs.dbos.dev/python/tutorials/workflow-communication
+- https://docs.temporal.io/develop/python/message-passing

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by [ADR-0007](0007-temporal-mysql-kernel.md)（数据库约束改为 MySQL，DBOS 不支持 MySQL，内核改为 Temporal）。以下内容保留为历史决策记录。
 
 ## Context
 

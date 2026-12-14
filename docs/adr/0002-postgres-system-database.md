@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by [ADR-0007](0007-temporal-mysql-kernel.md)（改为 Temporal + MySQL，业务库与 Temporal 持久化库均使用 MySQL 8.0）。以下内容保留为历史决策记录。
 
 ## Context
 

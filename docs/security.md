@@ -37,7 +37,7 @@
 - 数据库所有业务表包含 tenant_id。
 - API 从认证 claim 注入 tenant，禁止请求体指定。
 - Worker 在每个数据库事务中设置租户上下文。
-- 启用 PostgreSQL RLS 作为纵深防御。
+- MySQL 8.0 不支持行级安全（RLS），租户隔离由应用层强制：repository 统一注入 `tenant_id` 谓词 + 复合键 + 静态检查 + 跨租户 IDOR 测试，不依赖数据库层兜底。
 - 对象存储 key 包含不可猜测的 tenant/workspace/execution 前缀。
 - MCP client pool 按 tenant 隔离凭证和连接。
 - Redis Stream key 和消费组包含 tenant/execution 边界。

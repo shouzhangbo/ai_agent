@@ -1,0 +1,50 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_env: str = "dev"
+    auth_mode: str = "dev"  # dev | jwt
+    jwt_secret: str = ""
+    jwt_algorithm: str = "HS256"
+
+    database_url: str = "mysql+pymysql://agent:agent@mysql:3306/agent_platform?charset=utf8mb4"
+
+    temporal_address: str = "temporal:7233"
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "agent-root"
+
+    redis_url: str = "redis://redis:6379/0"
+
+    object_store_endpoint: str = "minio:9000"
+    object_store_access_key: str = "minio"
+    object_store_secret_key: str = "minio123"
+    object_store_bucket: str = "agent"
+
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = "gpt-4o-mini"
+    mcp_endpoint: str = ""
+
+    feishu_verification_token: str = ""
+    feishu_tenant_id: str = "tenant-1"
+    feishu_auto_process: bool = True
+    feishu_bot_webhook: str = ""
+    feishu_bot_secret: str = ""
+
+    scan_interval_seconds: float = 30.0
+    scheduler_interval_seconds: float = 30.0
+    device_tool_timeout_seconds: float = 30.0
+    device_gateway_url: str = "http://device-gateway:8100"
+    internal_token: str = "dev-internal"
+    skill_sandbox_image: str = ""
+
+    workflow_version: str = "agent-v1"
+    application_version: str = "0.1.0"
+
+    dispatcher_poll_seconds: float = 1.0
+    relay_poll_seconds: float = 1.0
+
+
+settings = Settings()

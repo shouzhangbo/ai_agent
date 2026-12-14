@@ -1,0 +1,274 @@
+import asyncio
+import json
+import time
+import uuid
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+
+from app.auth import Principal, get_principal
+from app.config import settings
+from app.db import get_db
+from app.models import utcnow
+from app.repositories import approvals as approval_repo
+from app.repositories import executions as repo
+from app.schemas import (
+    CancelRequest,
+    CreateExecutionResponse,
+    ExecutionCreateRequest,
+    ExecutionDetail,
+    InputRequest,
+    ResumeRequest,
+)
+from app.temporal import get_client
+
+router = APIRouter(prefix="/v1")
+
+TERMINAL = {"SUCCEEDED", "FAILED", "CANCELLED"}
+
+
+@router.post("/executions", status_code=status.HTTP_202_ACCEPTED)
+def create_execution(
+    req: ExecutionCreateRequest,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict:
+    key = idempotency_key or f"auto-{uuid.uuid4()}"
+    try:
+        execution = repo.create_execution(
+            db, principal.tenant_id, principal.principal_id, req, key
+        )
+    except repo.IdempotencyConflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="idempotency key reused with different request",
+        )
+    view = {
+        "id": execution.id,
+        "status": execution.status,
+        "workflow_version": execution.workflow_version,
+        "created_at": execution.created_at.isoformat(),
+    }
+    return CreateExecutionResponse(execution=view).model_dump()
+
+
+@router.get("/executions/{execution_id}")
+def get_execution(
+    execution_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        execution = repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    return ExecutionDetail(
+        id=execution.id,
+        status=execution.status,
+        workflow_id=execution.workflow_id,
+        result=execution.result_json,
+        error=execution.error_json,
+        last_event_seq=int(execution.last_event_seq or 0),
+    ).model_dump()
+
+
+@router.get("/executions/{execution_id}/steps")
+def get_steps(
+    execution_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    try:
+        repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    steps = repo.list_steps(db, principal.tenant_id, execution_id)
+    return [
+        {
+            "logical_step_id": s.logical_step_id,
+            "step_type": s.step_type,
+            "status": s.status,
+            "attempt": s.attempt,
+            "duration_ms": s.duration_ms,
+        }
+        for s in steps
+    ]
+
+
+async def _signal(workflow_id: str, name: str, arg: dict | None = None) -> None:
+    client = await get_client()
+    handle = client.get_workflow_handle(workflow_id)
+    if arg is None:
+        await handle.signal(name)
+    else:
+        await handle.signal(name, arg)
+
+
+@router.post("/executions/{execution_id}/pause", status_code=202)
+async def pause(
+    execution_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        execution = repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    repo.set_status(
+        db, principal.tenant_id, execution_id, "PAUSING", pause_requested_at=utcnow()
+    )
+    try:
+        await _signal(execution.workflow_id, "pause")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
+    return {"status": "PAUSING"}
+
+
+@router.post("/executions/{execution_id}/resume", status_code=202)
+async def resume(
+    execution_id: str,
+    req: ResumeRequest | None = None,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        execution = repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    repo.set_status(db, principal.tenant_id, execution_id, "RUNNING")
+    try:
+        await _signal(execution.workflow_id, "resume")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
+    return {"status": "RUNNING"}
+
+
+@router.post("/executions/{execution_id}/cancel", status_code=202)
+async def cancel(
+    execution_id: str,
+    req: CancelRequest | None = None,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        execution = repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    repo.set_status(
+        db, principal.tenant_id, execution_id, "CANCELLING", cancel_requested_at=utcnow()
+    )
+    try:
+        client = await get_client()
+        await client.get_workflow_handle(execution.workflow_id).cancel()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
+    return {"status": "CANCELLING"}
+
+
+@router.post("/executions/{execution_id}/input", status_code=202)
+async def submit_input(
+    execution_id: str,
+    req: InputRequest,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        execution = repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    if req.approval_id:
+        try:
+            approval_repo.decide(
+                db,
+                principal.tenant_id,
+                req.approval_id,
+                req.decision or "reject",
+                req.response,
+            )
+        except approval_repo.NotFound:
+            raise HTTPException(status_code=404, detail="approval not found")
+    repo.set_status(db, principal.tenant_id, execution_id, "RUNNING")
+    payload = req.model_dump()
+    try:
+        await _signal(execution.workflow_id, "user_input", payload)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
+    return {"status": "accepted"}
+
+
+@router.get("/executions/{execution_id}/events")
+def stream_events(
+    execution_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+) -> StreamingResponse:
+    try:
+        repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+
+    after = int(last_event_id or 0)
+
+    async def gen():
+        nonlocal after
+        redis_client = None
+        last_stream_id = "$"
+        last_heartbeat = time.monotonic()
+        try:
+            # Lazy import: keeps unit tests free of a redis dependency.
+            import redis.asyncio as redis
+
+            redis_client = redis.from_url(settings.redis_url)
+        except Exception:  # noqa: BLE001
+            redis_client = None
+
+        while True:
+            events = repo.list_events_after(
+                db, principal.tenant_id, execution_id, after, 200
+            )
+            for event in events:
+                after = int(event.seq)
+                data = json.dumps(
+                    {
+                        "schemaVersion": event.schema_version,
+                        "executionId": event.execution_id,
+                        "seq": event.seq,
+                        "type": event.type,
+                        "payload": event.payload_json,
+                    },
+                    ensure_ascii=False,
+                )
+                yield f"event: {event.type}\nid: {event.seq}\ndata: {data}\n\n"
+            if events:
+                last_heartbeat = time.monotonic()
+                continue
+
+            current = repo.get_execution(db, principal.tenant_id, execution_id)
+            if current.status in TERMINAL:
+                break
+
+            woke = False
+            if redis_client is not None:
+                try:
+                    entries = await redis_client.xread(
+                        {"events": last_stream_id}, block=1000, count=50
+                    )
+                    if entries:
+                        woke = True
+                        for _stream, items in entries:
+                            for item_id, _fields in items:
+                                last_stream_id = item_id
+                except Exception:  # noqa: BLE001
+                    redis_client = None
+
+            if not woke:
+                if redis_client is None:
+                    await asyncio.sleep(1)
+                if time.monotonic() - last_heartbeat >= 15:
+                    yield ": keepalive\n\n"
+                    last_heartbeat = time.monotonic()
+
+    return StreamingResponse(gen(), media_type="text/event-stream")

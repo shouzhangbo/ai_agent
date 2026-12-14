@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-agent/contracts/protocol/envelope.schema.json",
+  "title": "Envelope",
+  "type": "object",
+  "required": ["schemaVersion", "protocolVersion", "type", "messageId", "traceId", "ts", "payload"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "minimum": 1 },
+    "protocolVersion": { "type": "string", "pattern": "^\\d+\\.\\d+$" },
+    "type": {
+      "type": "string",
+      "enum": [
+        "register", "register_ack", "heartbeat", "heartbeat_ack",
+        "tool_call", "tool_result", "approval_request", "approval_result",
+        "event", "cancel", "cancel_ack", "handoff_request", "handoff_ack", "error"
+      ]
+    },
+    "messageId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "requestId": { "type": ["string", "null"], "maxLength": 64 },
+    "executionId": { "type": ["string", "null"], "maxLength": 64 },
+    "deviceId": { "type": ["string", "null"], "maxLength": 64 },
+    "epoch": { "type": ["integer", "null"], "minimum": 1 },
+    "traceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "ts": { "type": "string", "format": "date-time" },
+    "payload": { "type": "object" }
+  },
+  "additionalProperties": true
+}

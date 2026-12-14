@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "tool-echo",
+      "prompt": "调用工具查询并总结",
+      "expected_events": ["plan_end", "tool_call_start", "tool_call_end", "agent_done"]
+    },
+    {
+      "id": "dag-basic",
+      "prompt": "并行收集后汇总",
+      "expected_events": ["plan_end", "task_start", "task_end", "agent_done"]
+    },
+    {
+      "id": "assistant-commitment",
+      "prompt": "明天交报告",
+      "expected_events": ["commitment_detected"]
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "title": "Agent Platform",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Executions Total",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 4 },
+      "targets": [{ "expr": "agent_executions_total", "legendFormat": "executions" }]
+    },
+    {
+      "type": "stat",
+      "title": "Outbox Unpublished",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 4 },
+      "targets": [{ "expr": "agent_outbox_unpublished", "legendFormat": "outbox" }]
+    },
+    {
+      "type": "stat",
+      "title": "Devices Online",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 4 },
+      "targets": [{ "expr": "agent_devices_online", "legendFormat": "devices" }]
+    }
+  ]
+}

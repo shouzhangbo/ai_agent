@@ -20,7 +20,7 @@ Harness 的目标是保证：
 - 高风险操作经过权限和审批
 - token、并发、时长和存储不失控
 - 每一步都有事件、审计和追踪
-- DBOS 状态和业务状态可以修复对齐
+- Temporal 状态和业务状态可以修复对齐
 
 ## 2. 分层位置
 
@@ -43,7 +43,7 @@ Harness 的目标是保证：
                        │
 ┌──────────────────────▼──────────────────────┐
 │ 基础设施层                                   │
-│  PostgreSQL / DBOS / Redis / MCP / LLM       │
+│  MySQL / Temporal / Redis / MCP / LLM        │
 └─────────────────────────────────────────────┘
 ```
 
@@ -60,7 +60,7 @@ Harness 位于 API 和 AgentRuntime 之间，是控制面与执行面之间的�
 - token、并发、时长和存储预算
 - cron 调度和 occurrence 去重
 - 事件写入、outbox 分发和 SSE 支撑
-- DBOS 与 app 状态对账
+- Temporal 与 app 状态对账
 - 审计、追踪、指标和告警
 - 恢复时判断实际执行进度
 
@@ -82,9 +82,9 @@ Harness 位于 API 和 AgentRuntime 之间，是控制面与执行面之间的�
 | 组件 | 主要职责 | 对应文档 |
 |---|---|---|
 | Submission Dispatcher | 补投 Root/Task/Schedule Workflow | [durable-runtime](durable-runtime.md)、[data-model](data-model.md) |
-| Pause Controller | 协调子任务暂停、暂停父执行、处理已暂停后的取消 | [state-machine](state-machine.md) |
+| Pause Coordinator | 通过 signal 驱动暂停/恢复，确认子任务到达边界 | [state-machine](state-machine.md) |
 | Recovery Controller | 处理 Worker 重启后的恢复、结果未知和人工介入 | [durable-runtime](durable-runtime.md) |
-| Reconciler | 根据 DBOS 历史修复 app 投影 | [state-machine](state-machine.md) |
+| Reconciler | 根据 Temporal 历史修复 app 投影 | [state-machine](state-machine.md) |
 | Lifecycle Manager | 维护 execution/task/step 状态转换 | [state-machine](state-machine.md) |
 | Policy Engine | 权限、风险、审批和工具策略 | [security](security.md)、[mcp-tools](mcp-tools.md) |
 | Budget Guard | token、时长、并发、存储和调用预算 | [requirements](requirements.md) |
@@ -108,7 +108,7 @@ API
 
 Dispatcher
   -> 领取 dispatch
-  -> 提交 DBOS Root Workflow
+  -> 提交 Temporal Root Workflow（REJECT_DUPLICATE）
   -> 标记 submitted
   -> 写事件
 ```
@@ -116,14 +116,14 @@ Dispatcher
 关键点：
 
 - API 不直接启动 Workflow。
-- `workflow_dispatch` 保证创建记录和 DBOS 提交之间的窗口可恢复。
+- `workflow_dispatch` 保证创建记录和 Temporal 提交之间的窗口可恢复。
 - 重复提交同一 workflow ID 不产生第二次执行。
 
 ### 5.2 Worker 恢复
 
 ```text
 Worker 启动
-  -> DBOS 扫描未完成 Workflow
+  -> Temporal 重放未完成 Workflow 历史
   -> 已完成 Step 直接复用结果
   -> 未完成 Step 按幂等规则处理
   -> 写业务投影和事件
@@ -134,36 +134,30 @@ Harness 负责识别：
 - 哪些 Step 已完成
 - 哪些 Step 结果未知
 - 哪些执行需要人工介入
-- 哪些投影和 DBOS 历史不一致
+- 哪些投影和 Temporal 历史不一致
 
 ### 5.3 暂停与恢复
 
 ```text
 用户请求 Pause
   -> API 写 PAUSING
-  -> 发送 durable pause signal
+  -> 向 Root Workflow 发送 pause signal
 
 Root Workflow
   -> 传播 pause 给子任务
-  -> 子任务到达 PAUSED
-  -> Root 写 PAUSED
-  -> Root 等待 resume/cancel signal
-
-Pause Controller
-  -> 发现业务 PAUSED + DBOS 仍在运行
-  -> cancel_workflow()
-  -> 运行时进入 CANCELLED
+  -> 当前 activity 结束后进入 wait_condition(_resumed)
+  -> 子任务到达 PAUSED，Root 写 PAUSED
 
 用户请求 Resume
-  -> 先恢复子任务
-  -> 发送 resume signal
-  -> 恢复 Root Workflow
+  -> 先向子任务发送 resume signal
+  -> 再向 Root 发送 resume signal
+  -> 从等待点继续，不重跑已完成 activity
 ```
 
 关键点：
 
-- 业务 `PAUSED` 和 DBOS `CANCELLED` 是有意映射。
-- 恢复前必须发送 durable resume signal。
+- 暂停是“业务 PAUSED + 工作流在等 resume signal”，不再映射为运行时 CANCELLED。
+- 等待期间不占用 Worker 执行线程，Worker 可随时停止/重启。
 - 子任务先于父执行恢复。
 
 ### 5.4 取消
@@ -175,8 +169,8 @@ Pause Controller
 Root 仍在运行
   -> Root 传播 cancel 给子任务
 
-Root 已暂停
-  -> Pause Controller 直接遍历子工作流并取消
+Root 正在暂停等待
+  -> 先发送 resume 唤醒，再通过 Temporal cancellation scope 传播取消
 
 所有子任务终态
   -> 父执行进入 CANCELLED
@@ -189,7 +183,7 @@ Root 已暂停
   -> 写入 schedule 和 schedule_register dispatch
 
 Dispatcher
-  -> 注册 DBOS schedule
+  -> 创建/更新 Temporal Schedule
 
 cron 到点
   -> 创建 schedule_run occurrence
@@ -279,13 +273,12 @@ Harness 不直接调用 Agent 的推理逻辑，只通过下面这些接口控�
 
 | Harness 调用 | 作用 |
 |---|---|
-| `start_workflow(workflow_id, input)` | 启动或补投工作流 |
-| `resume_workflow(workflow_id)` | 从最后完成 Step 恢复 |
-| `cancel_workflow(workflow_id)` | 在安全边界取消 |
-| `send(workflow_id, topic, message)` | 发送 durable signal |
-| `recv(workflow_id, topic, timeout)` | 等待 durable signal |
-| `get_result(workflow_id)` | 查询子工作流结果 |
-| `list_workflow_steps(workflow_id)` | 查询实际完成进度 |
+| `start_workflow(workflow_id, input)` | `client.start_workflow`，重复 ID 拒绝 |
+| `signal(workflow_id, name, arg)` | `handle.signal(...)`（pause/resume/user_input） |
+| `cancel_workflow(workflow_id)` | `handle.cancel()` |
+| `query(workflow_id, name)` | `handle.query(...)` |
+| `get_result(workflow_id)` | `handle.result()` |
+| `describe(workflow_id)` | 查询状态与实际完成进度 |
 | `append_event(...)` | 写业务事件和 outbox |
 | `update_projection(...)` | 修复 app 状态 |
 
@@ -330,18 +323,18 @@ RECONCILING
 RECONCILED
 ```
 
-Reconciler 以 DBOS 历史为权威，修复 app 投影，不反向修改 DBOS。
+Reconciler 以 Temporal 历史为权威，修复 app 投影，不反向修改 Temporal。
 
 ## 9. Harness 的可靠性原则
 
 1. **先持久化，后执行**：任何外部副作用前先写幂等记录或 dispatch。
 2. **稳定 ID**：workflow、task、step、tool call 都使用稳定 ID。
 3. **事务边界**：状态变化和 outbox 在同一事务提交。
-4. **可补投**：所有 DBOS 提交都有 dispatch 兜底。
-5. **可恢复**：崩溃后根据 DBOS 历史判断真实进度。
+4. **可补投**：所有 Temporal 提交都有 dispatch 兜底。
+5. **可恢复**：崩溃后根据 Temporal 历史判断真实进度。
 6. **不越权**：AgentRuntime 不能绕过 Policy Engine。
 7. **不失控**：预算、并发和时长有硬上限。
-8. **不丢事件**：Postgres 是事件事实来源，Redis 只做分发。
+8. **不丢事件**：MySQL 是事件事实来源，Redis 只做分发。
 9. **可审计**：所有控制操作和高风险调用都有记录。
 10. **可观测**：每个 execution、step、tool call 可追踪。
 
@@ -352,7 +345,7 @@ Reconciler 以 DBOS 历史为权威，修复 app 投影，不反向修改 DBOS�
 | 进程 | 包含的 Harness 角色 |
 |---|---|
 | `agent-api` | Policy 校验、配额检查、审计入口 |
-| `agent-dispatcher` | Dispatch、Pause Controller、Reconciler |
+| `agent-dispatcher` | Dispatch、Pause 协调、Reconciler |
 | `agent-worker` | Recovery、Step 执行、事件写入 |
 | `agent-scheduler` | Schedule Service、Occurrence 管理 |
 | `agent-event-relay` | Outbox Relay |
@@ -363,7 +356,7 @@ Reconciler 以 DBOS 历史为权威，修复 app 投影，不反向修改 DBOS�
 ## 11. 与其他文档的关系
 
 - [architecture-overview](architecture-overview.md)：总体组件和部署拓扑
-- [durable-runtime](durable-runtime.md)：Workflow/Step、恢复、暂停、调度的底层语义
+- [durable-runtime](durable-runtime.md)：Workflow/Activity、恢复、暂停、调度的底层语义
 - [state-machine](state-machine.md)：execution/task/step 状态转换
 - [data-model](data-model.md)：workflow_dispatches、events、outbox、幂等表
 - [event-protocol](event-protocol.md)：事件和 SSE 契约

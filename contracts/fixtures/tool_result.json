@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "type": "tool_result",
+  "messageId": "msg_02",
+  "requestId": "req_01",
+  "executionId": "exec_01",
+  "deviceId": "dev_01",
+  "epoch": 1,
+  "traceId": "trace_01",
+  "ts": "2026-12-14T10:00:01Z",
+  "payload": {
+    "status": "ok",
+    "summary": { "chars": 1200 },
+    "truncated": false,
+    "artifactRef": null,
+    "durationMs": 35,
+    "error": null
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "1.0",
+  "type": "register_ack",
+  "messageId": "msg_reg_ack",
+  "requestId": null,
+  "executionId": null,
+  "deviceId": "dev_01",
+  "epoch": null,
+  "traceId": "trace_reg",
+  "ts": "2026-12-14T10:00:00Z",
+  "payload": {
+    "deviceId": "dev_01",
+    "agreedProtocolVersion": "1.0",
+    "policy": {
+      "allowedTools": ["workspace-read"],
+      "approvalMode": "local",
+      "maxPayloadBytes": 4194304,
+      "heartbeatSec": 15
+    },
+    "serverTime": "2026-12-14T10:00:00Z",
+    "resume": [{ "requestId": "req_01", "action": "resend_result" }]
+  }
+}

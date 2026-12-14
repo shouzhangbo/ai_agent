@@ -8,7 +8,7 @@ from app.auth import Principal, get_principal
 from app.db import get_db
 from app.models import utcnow
 from app.repositories import schedules as schedule_repo
-from app.services.scheduler import next_run
+from app.services.scheduler import next_run, trigger_now
 
 router = APIRouter(prefix="/v1/schedules")
 
@@ -63,3 +63,62 @@ def list_schedules(
     db: Session = Depends(get_db),
 ) -> list[dict]:
     return [_view(s) for s in schedule_repo.list_schedules(db, principal.tenant_id)]
+
+
+@router.get("/{schedule_id}/runs")
+def list_runs(
+    schedule_id: str,
+    limit: int = 50,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    rows = schedule_repo.list_runs(db, principal.tenant_id, schedule_id, limit)
+    return [
+        {
+            "id": row.id,
+            "scheduled_for": row.scheduled_for.isoformat(),
+            "status": row.status,
+            "execution_id": row.execution_id,
+        }
+        for row in rows
+    ]
+
+
+@router.post("/{schedule_id}/pause")
+def pause_schedule(
+    schedule_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    schedule = schedule_repo.set_status(
+        db, principal.tenant_id, schedule_id, "paused"
+    )
+    if schedule is None:
+        raise HTTPException(status_code=404, detail="schedule not found")
+    return _view(schedule)
+
+
+@router.post("/{schedule_id}/resume")
+def resume_schedule(
+    schedule_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    schedule = schedule_repo.set_status(
+        db, principal.tenant_id, schedule_id, "active"
+    )
+    if schedule is None:
+        raise HTTPException(status_code=404, detail="schedule not found")
+    return _view(schedule)
+
+
+@router.post("/{schedule_id}/trigger")
+def trigger_schedule(
+    schedule_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return trigger_now(db, principal.tenant_id, schedule_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))

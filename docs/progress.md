@@ -18,12 +18,12 @@
 |---|---|---|
 | P1 云端内核 | 🟡 | 代码骨架完成，52 测试通过；真实栈验收被镜像源阻塞 |
 | P2 本地协同 | 🟡 | W7–W12 完成（契约/设备网关/独立服务/DAG/交接/兼容）；双端 e2e 未实跑 |
-| P3 能力层 | 🟡 | 核心完成（Skill/上下文/记忆/预算/调度/早报）；Skill 脚本沙箱未做 |
-| P4 加固发布 | 🟡 | 代码/脚本完成（安全/评估/指标看板/备份/压测/DR/灰度方案）；真实演练与灰度未执行 |
+| P3 能力层 | ✅ | 完成（Skill 含容器沙箱、上下文/记忆、预算、调度、早报）；真实镜像执行待环境 |
+| P4 加固发布 | 🟡 | 代码/脚本完成（安全/审计/评估 runner/指标看板/备份/压测/DR/灰度方案）；真实演练与灰度未执行 |
 | 助理 A0/A1 | ✅ | 入箱/路由/承诺/执行/草稿、飞书 Webhook、巡检、提醒、静默、日上限 |
 | 助理 A2–A4 | ⬜ | 未开始 |
 
-代码规模：约 7021 行；测试：**95 passed**（SQLite 单元/仓储级）。
+代码规模：约 8113 行；测试：**111 passed**（SQLite 单元/仓储 + ASGI 集成）。
 
 ## P1 云端内核
 
@@ -33,7 +33,7 @@
 | P1-2 | Compose / Dockerfile / Makefile | ✅ | `docker-compose.yml`、`backend/Dockerfile`、`Makefile` | 未实跑（镜像源阻塞） |
 | P1-3 | 配置与认证（dev/JWT） | ✅ | `backend/app/config.py`、`backend/app/auth.py`、`tests/test_auth.py` | JWT 未验签，生产需 JWKS |
 | P1-4 | MySQL 模型 + Alembic | ✅ | `backend/app/models.py`、`backend/alembic/versions/0001_initial.py` | |
-| P1-5 | 执行 API + Dispatcher + 幂等 | ✅ | `app/api/executions.py`、`app/repositories/executions.py`、`tests/test_recovery.py` | |
+| P1-5 | 执行 API + Dispatcher + 幂等 | ✅ | `app/api/executions.py`、`app/repositories/executions.py`、`tests/test_recovery.py`、`tests/test_api_integration.py` | 含列表/tasks/artifacts/events history 与 ASGI 集成测试 |
 | P1-6 | Temporal Workflow/Activity + Worker | ✅ | `runtime/workflows/root.py`、`runtime/activities/core.py`、`worker/main.py` | |
 | P1-7 | 真实 LLM（OpenAI 兼容） | 🟡 | `runtime/activities/llm.py`、`tests/test_llm_parse.py` | 未用真实 key 端到端验证 |
 | P1-8 | 真实 MCP（JSON-RPC tools/call） | 🟡 | `runtime/activities/mcp.py`、`tests/test_mcp_parse.py` | 未接真实 MCP Server |
@@ -52,15 +52,15 @@
 | P2-4 (W10) | DAG 子工作流 + 并发上限 + 汇总 + 取消传播 | ✅ | `runtime/workflows/task.py`、`runtime/workflows/dag.py`、`0006_tasks.py`、`tests/test_dag.py` | 取消传播为基础版 |
 | P2-5 (W11) | 交接 TaskPackage + epoch 栅栏 + 回滚 | ✅ | `app/services/handoff.py`、`app/api/handoff.py`、`0007_handoff.py`、`tests/test_handoff.py` | 交接为 API 驱动，自动接受 |
 | P2-6 (W12) | 事件对齐 + 双端 e2e + 兼容矩阵 | 🟡 | `app/protocol/version.py`、`app/protocol/events.py`、`tests/test_protocol_version.py` | 兼容矩阵/事件映射完成；双端 e2e 待真实栈 |
-| P2-7 | hzb_qoder TS Connector 实现 | ⬜ | — | 目前只有 TS 类型 + Python 参考实现 |
+| P2-7 | hzb_qoder TS Connector 实现 | 🟡 | `integrations/connector-ts` | 参考实现；未集成进 hzb_qoder 仓 |
 
 ## P3 能力层
 
 | # | 任务 | 状态 | 备注 |
 |---|---|---|---|
-| P3-1 | Skill Registry（解析/校验/启停/渐进披露） | ✅ | `services/skills.py`、`services/skill_scripts.py`、`api/skills.py`、`tests/test_skills.py`、`tests/test_skill_scripts.py` | 脚本执行安全门禁（默认拒绝）；沙箱执行未启用 |
+| P3-1 | Skill Registry（解析/校验/启停/渐进披露/脚本沙箱） | ✅ | `services/skills.py`、`services/skill_scripts.py`、`api/skills.py`、`0011_skill_files.py`、`tests/test_skill_scripts.py` | Docker `--network=none` 沙箱；真实镜像执行待环境 |
 | P3-2 | 上下文压缩 + 分层记忆 + 删除传播 | ✅ | `services/context.py`、`services/memory.py`、`0010_memory_items.py`、`tests/test_context.py`、`tests/test_memory.py` | 记忆持久化 + tombstone 删除 |
-| P3-3 | Temporal Schedule + occurrence + 补跑 | ✅ | `services/scheduler.py`、`scheduler/main.py`、`0009_schedules.py` | 时区未应用；补跑待做 |
+| P3-3 | Temporal Schedule + occurrence + 补跑 | ✅ | `services/scheduler.py`、`scheduler/main.py`、`0009_schedules.py` | 含 pause/resume/trigger/runs API；时区未应用 |
 | P3-4 | 预算 / 用量记账 | ✅ | `services/budget.py`、`runtime/activities/core.py`、`tests/test_budget.py` | LLM/工具调用已校验并记账 |
 | P3-5 | A1 运营完善（早报/日报模板、渠道重试） | ✅ | `services/assistant_brief.py`、`POST /v1/assistant/brief`、`tests/test_assistant_brief.py` | 渠道重试仍待做 |
 
@@ -68,8 +68,8 @@
 
 | # | 任务 | 状态 | 备注 |
 |---|---|---|---|
-| P4-1 | 安全加固（SSRF/沙箱/IDOR/工具指纹） | 🟡 | `app/security/`、`tests/test_security.py`、`tests/test_tenant_isolation.py` | 校验与隔离测试完成；完整审计待做 |
-| P4-2 | 评估集 + 回归门禁 | 🟡 | `eval/golden_tasks.json`、`tests/test_eval_fixtures.py` | fixture 基线完成；runner/e2e 待做 |
+| P4-1 | 安全加固（SSRF/沙箱/IDOR/工具指纹/审计/Webhook 签名） | ✅ | `app/security/`、`services/audit.py`、`api/audit.py`、`services/webhook_security.py`、`0012_audit_logs.py`、`tests/test_security.py`、`tests/test_audit.py`、`tests/test_webhook_security.py` | 审计与 Webhook 签名已接入 |
+| P4-2 | 评估集 + 回归门禁 | ✅ | `eval/golden_tasks.json`、`scripts/eval_run.py`、`tests/test_eval_fixtures.py` | runner 就绪；真实栈执行待环境 |
 | P4-3 | 可观测看板 | ✅ | `/metrics`（Prometheus）、`ops/prometheus.yml`、`ops/grafana-dashboard.json`、`tests/test_metrics.py` | 看板 JSON 就绪 |
 | P4-4 | 备份/DR + 滚动升级 + 压测 | ✅ | `scripts/backup_mysql.sh`、`restore_mysql.sh`、`dr_drill.sh`、`load_test.py` | 脚本就绪；未在真实栈执行 |
 | P4-5 | A2 多源（邮件/日历/GitHub） | 🟡 | `api/webhooks.py`（github/email/calendar） | Webhook 入箱完成；真实 OAuth 待做 |
@@ -87,14 +87,16 @@
 | A1 | 静默时段 + 日上限 + 偏好 API | ✅ | `assistant_policy.py`、`api/assistant.py`、`tests/test_policy.py` |
 | A1 | 早报/日报模板 | ⬜ | 属 A1 运营完善 |
 | A2 | 邮件/日历/GitHub + 跟进/Watch | 🟡 | Webhook 入箱已通；OAuth/跟进待做 |
-| A3 | 事件触发建任务 + 本地事件 + L3 | 🟡 | 设备 `event` 入箱；L1 建议 / L2+ 自动建执行已区分；L3 自动外发与跨源关联待做 |
+| A3 | 事件触发建任务 + 本地事件 + L3 | ✅ | 设备 `event` 入箱；L1/L2 门禁；L3 自动草稿发送；关键词相似跨源关联（`/commitments/{id}/related`） |
 | A4 | 防打扰评估 + 反馈闭环 | 🟡 | 反馈接口已通；评估闭环待做 |
 
 ## 横切与阻塞
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 单元/仓储测试 | ✅ | 52 passed，SQLite |
+| 单元/仓储测试 | ✅ | 111 passed，SQLite |
+| ASGI 集成测试 | ✅ | `tests/test_api_integration.py`（执行/助理/Skill/调度） |
+| 确定性静态门禁 | ✅ | `backend/scripts/check_determinism.py`、`make check-determinism`、`tests/test_determinism.py` |
 | 真实栈验收 | ⛔ | Docker Hub 镜像全部 MISSING，需 mirror/VPN/私有源 |
 | 真实 LLM/MCP 凭据验证 | ⬜ | `backend/.env` 配置后重启服务 |
 | Redis SSE 集成测试 | ⬜ | 需真实 Redis |
@@ -106,8 +108,8 @@
 
 1. **解除镜像源阻塞**（Docker Desktop mirror / VPN / 私有 registry）→ 跑 `make up && make migrate` + `recovery_smoke.sh`。
 2. 配真实 `LLM_*` / `MCP_ENDPOINT` 跑一次端到端。
-3. 补 P3-5（A1 早报/渠道）与预算强控。
-4. 补 P4 看板/灰度/DR 演练；契约 codegen 自动化。
+3. 真实栈 e2e、灰度执行、DR 演练（脚本已就绪）。
+4. hzb_qoder TS Connector 落地（本地仓，TS 类型已生成）。
 
 ## 维护规则
 

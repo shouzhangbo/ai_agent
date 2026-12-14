@@ -390,6 +390,18 @@ class TaskDependency(Base):
     depends_on_task_id = Column(String(36), primary_key=True)
 
 
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    id = Column(String(36), primary_key=True)
+    tenant_id = Column(String(36), nullable=False, index=True)
+    principal_id = Column(String(36), nullable=True)
+    action = Column(String(64), nullable=False)
+    resource_type = Column(String(64), nullable=True)
+    resource_id = Column(String(128), nullable=True)
+    detail_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+
 class MemoryItem(Base):
     __tablename__ = "memory_items"
     __table_args__ = (
@@ -447,6 +459,7 @@ class Skill(Base):
     body = Column(Text, nullable=False)
     permissions_json = Column(JSON, nullable=True)
     scripts_json = Column(JSON, nullable=True)
+    files_json = Column(JSON, nullable=True)
     enabled = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)

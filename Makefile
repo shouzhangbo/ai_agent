@@ -15,6 +15,9 @@ migrate:
 codegen:
 	python3 contracts/codegen/generate.py
 
+check-determinism:
+	python3 backend/scripts/check_determinism.py
+
 test:
 	docker compose run --rm api pytest -q
 

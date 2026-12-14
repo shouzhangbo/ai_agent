@@ -7,7 +7,12 @@ from sqlalchemy.orm import Session
 from app.models import Skill, utcnow
 
 
-def upsert(db: Session, tenant_id: str, manifest: dict[str, Any]) -> Skill:
+def upsert(
+    db: Session,
+    tenant_id: str,
+    manifest: dict[str, Any],
+    files: dict[str, str] | None = None,
+) -> Skill:
     skill = db.scalar(
         select(Skill).where(
             Skill.tenant_id == tenant_id, Skill.name == manifest["name"]
@@ -28,6 +33,8 @@ def upsert(db: Session, tenant_id: str, manifest: dict[str, Any]) -> Skill:
     skill.body = manifest["body"]
     skill.permissions_json = manifest["permissions"]
     skill.scripts_json = manifest["scripts"]
+    if files is not None:
+        skill.files_json = files
     db.commit()
     db.refresh(skill)
     return skill

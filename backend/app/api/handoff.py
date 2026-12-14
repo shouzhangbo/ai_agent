@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import Principal, get_principal
 from app.db import get_db
+from app.services import audit
 from app.services import handoff as handoff_service
 
 router = APIRouter(prefix="/v1")
@@ -45,6 +46,15 @@ def create_handoff(
             execution_id,
             req.to_host,
             to_device_id=req.device_id,
+        )
+        audit.record(
+            db,
+            principal.tenant_id,
+            principal.principal_id,
+            "execution.handoff",
+            "handoff",
+            handoff.id,
+            {"to_host": req.to_host},
         )
         if req.auto_accept:
             handoff = handoff_service.complete_handoff(

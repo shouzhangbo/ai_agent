@@ -3,16 +3,19 @@ import json
 import time
 import uuid
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import Principal, get_principal
 from app.config import settings
 from app.db import get_db
-from app.models import utcnow
+from app.models import Artifact, utcnow
 from app.repositories import approvals as approval_repo
 from app.repositories import executions as repo
+from app.repositories import tasks as tasks_repo
+from app.services import audit
 from app.schemas import (
     CancelRequest,
     CreateExecutionResponse,
@@ -45,6 +48,15 @@ def create_execution(
             status_code=status.HTTP_409_CONFLICT,
             detail="idempotency key reused with different request",
         )
+    audit.record(
+        db,
+        principal.tenant_id,
+        principal.principal_id,
+        "execution.create",
+        "execution",
+        execution.id,
+        {"prompt_len": len(req.prompt)},
+    )
     view = {
         "id": execution.id,
         "status": execution.status,
@@ -52,6 +64,29 @@ def create_execution(
         "created_at": execution.created_at.isoformat(),
     }
     return CreateExecutionResponse(execution=view).model_dump()
+
+
+@router.get("/executions")
+def list_executions(
+    status_filter: str | None = Query(default=None, alias="status"),
+    workspace_id: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    rows = repo.list_executions(
+        db, principal.tenant_id, status_filter, workspace_id, limit
+    )
+    return [
+        {
+            "id": row.id,
+            "status": row.status,
+            "workflow_version": row.workflow_version,
+            "workspace_id": row.workspace_id,
+            "created_at": row.created_at.isoformat(),
+        }
+        for row in rows
+    ]
 
 
 @router.get("/executions/{execution_id}")
@@ -97,6 +132,85 @@ def get_steps(
     ]
 
 
+@router.get("/executions/{execution_id}/tasks")
+def get_tasks(
+    execution_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    try:
+        repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    rows = tasks_repo.list_tasks(db, principal.tenant_id, execution_id)
+    return [
+        {
+            "task_key": task.task_key,
+            "title": task.title,
+            "status": task.status,
+            "workflow_id": task.workflow_id,
+            "result": task.result_json,
+        }
+        for task in rows
+    ]
+
+
+@router.get("/executions/{execution_id}/artifacts")
+def get_artifacts(
+    execution_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    try:
+        repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    rows = db.scalars(
+        select(Artifact).where(
+            Artifact.tenant_id == principal.tenant_id,
+            Artifact.execution_id == execution_id,
+        )
+    )
+    return [
+        {
+            "id": row.id,
+            "file_name": row.file_name,
+            "mime_type": row.mime_type,
+            "size_bytes": row.size_bytes,
+            "sha256": row.sha256,
+            "created_at": row.created_at.isoformat(),
+        }
+        for row in rows
+    ]
+
+
+@router.get("/executions/{execution_id}/events/history")
+def get_event_history(
+    execution_id: str,
+    after_seq: int = Query(default=0, ge=0),
+    limit: int = Query(default=200, ge=1, le=1000),
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    try:
+        repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    events = repo.list_events_after(
+        db, principal.tenant_id, execution_id, after_seq, limit
+    )
+    return [
+        {
+            "seq": event.seq,
+            "type": event.type,
+            "schemaVersion": event.schema_version,
+            "payload": event.payload_json,
+            "ts": event.created_at.isoformat(),
+        }
+        for event in events
+    ]
+
+
 async def _signal(workflow_id: str, name: str, arg: dict | None = None) -> None:
     client = await get_client()
     handle = client.get_workflow_handle(workflow_id)
@@ -119,6 +233,9 @@ async def pause(
     repo.set_status(
         db, principal.tenant_id, execution_id, "PAUSING", pause_requested_at=utcnow()
     )
+    audit.record(
+        db, principal.tenant_id, principal.principal_id, "execution.pause", "execution", execution_id
+    )
     try:
         await _signal(execution.workflow_id, "pause")
     except Exception as exc:  # noqa: BLE001
@@ -138,6 +255,9 @@ async def resume(
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
     repo.set_status(db, principal.tenant_id, execution_id, "RUNNING")
+    audit.record(
+        db, principal.tenant_id, principal.principal_id, "execution.resume", "execution", execution_id
+    )
     try:
         await _signal(execution.workflow_id, "resume")
     except Exception as exc:  # noqa: BLE001
@@ -158,6 +278,9 @@ async def cancel(
         raise HTTPException(status_code=404, detail="execution not found")
     repo.set_status(
         db, principal.tenant_id, execution_id, "CANCELLING", cancel_requested_at=utcnow()
+    )
+    audit.record(
+        db, principal.tenant_id, principal.principal_id, "execution.cancel", "execution", execution_id
     )
     try:
         client = await get_client()

@@ -8,6 +8,28 @@ SKILL_DESCRIPTION_MAX = 500
 SKILL_BODY_MAX = 20000
 SKILL_SCRIPTS_MAX = 8
 SKILL_FRONTMATTER_KEYS = {"name", "description", "permissions", "scripts"}
+SKILL_FILE_MAX_BYTES = 100_000
+SKILL_TOTAL_MAX_BYTES = 500_000
+
+
+def validate_files(files: dict[str, str] | None) -> dict[str, str]:
+    if files is None:
+        return {}
+    if not isinstance(files, dict):
+        raise SkillParseError("files must be an object")
+    total = 0
+    cleaned: dict[str, str] = {}
+    for path, content in files.items():
+        if not isinstance(content, str):
+            raise SkillParseError(f"file content must be text: {path}")
+        if not _safe_script_path(path):
+            raise SkillParseError(f"unsafe file path: {path}")
+        size = len(content.encode("utf-8"))
+        total += size
+        if size > SKILL_FILE_MAX_BYTES or total > SKILL_TOTAL_MAX_BYTES:
+            raise SkillParseError("skill files exceed size limit")
+        cleaned[path] = content
+    return cleaned
 
 
 class SkillParseError(ValueError):

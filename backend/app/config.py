@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     feishu_auto_process: bool = True
     feishu_bot_webhook: str = ""
     feishu_bot_secret: str = ""
+    github_webhook_secret: str = ""
+    webhook_token: str = ""
 
     scan_interval_seconds: float = 30.0
     scheduler_interval_seconds: float = 30.0
@@ -39,6 +41,7 @@ class Settings(BaseSettings):
     device_gateway_url: str = "http://device-gateway:8100"
     internal_token: str = "dev-internal"
     skill_sandbox_image: str = ""
+    skill_script_timeout_seconds: float = 30.0
 
     workflow_version: str = "agent-v1"
     application_version: str = "0.1.0"

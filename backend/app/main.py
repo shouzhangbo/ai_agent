@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from app.api import (
     assistant,
+    audit,
     executions,
     handoff,
     health,
@@ -21,3 +22,4 @@ app.include_router(handoff.router)
 app.include_router(skills.router)
 app.include_router(usage.router)
 app.include_router(schedules.router)
+app.include_router(audit.router)

@@ -10,7 +10,13 @@ from app.db import get_db
 from app.models import AssistantAction, utcnow
 from app.repositories import assistant
 from app.services import notifier
+from app.services.assistant_actions import (
+    ActionError,
+    ApprovalRequired,
+    send_draft,
+)
 from app.services.assistant_brief import build_brief
+from app.services.correlation import related_commitments
 from app.services.assistant_scanner import scan_once
 
 router = APIRouter(prefix="/v1/assistant")
@@ -104,6 +110,27 @@ def feedback(
     return {"id": action.id, "status": action.status}
 
 
+class SendDraftRequest(BaseModel):
+    approved: bool = False
+
+
+@router.post("/actions/{action_id}/send")
+async def send_action(
+    action_id: str,
+    req: SendDraftRequest,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return await send_draft(
+            db, principal.tenant_id, action_id, approved=req.approved
+        )
+    except ActionError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ApprovalRequired as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
 @router.post("/brief")
 async def brief(
     send: bool = Query(default=False),
@@ -189,6 +216,23 @@ async def scan(
     db: Session = Depends(get_db),
 ) -> dict:
     return await scan_once(db)
+
+
+@router.get("/commitments/{commitment_id}/related")
+def related(
+    commitment_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    commitment = next(
+        (c for c in assistant.list_commitments(db, principal.tenant_id) if c.id == commitment_id),
+        None,
+    )
+    if commitment is None:
+        raise HTTPException(status_code=404, detail="commitment not found")
+    return related_commitments(
+        db, principal.tenant_id, commitment.what, exclude_id=commitment.id
+    )
 
 
 @router.get("/actions")

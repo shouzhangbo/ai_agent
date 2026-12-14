@@ -112,3 +112,31 @@ def mark_run(
 def set_next_run(db: Session, schedule: Schedule, next_run_at: datetime) -> None:
     schedule.next_run_at = next_run_at
     db.commit()
+
+
+def set_status(
+    db: Session, tenant_id: str, schedule_id: str, status: str
+) -> Schedule | None:
+    schedule = get_schedule(db, tenant_id, schedule_id)
+    if schedule is None:
+        return None
+    schedule.status = status
+    db.commit()
+    db.refresh(schedule)
+    return schedule
+
+
+def list_runs(
+    db: Session, tenant_id: str, schedule_id: str, limit: int = 50
+) -> list[ScheduleRun]:
+    return list(
+        db.scalars(
+            select(ScheduleRun)
+            .where(
+                ScheduleRun.tenant_id == tenant_id,
+                ScheduleRun.schedule_id == schedule_id,
+            )
+            .order_by(ScheduleRun.created_at.desc())
+            .limit(limit)
+        )
+    )

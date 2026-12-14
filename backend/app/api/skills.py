@@ -5,14 +5,20 @@ from sqlalchemy.orm import Session
 from app.auth import Principal, get_principal
 from app.db import get_db
 from app.repositories import skills as skills_repo
+from app.services import audit
 from app.services.skill_scripts import SkillScriptError, run_skill_script
-from app.services.skills import SkillParseError, parse_skill_markdown
+from app.services.skills import (
+    SkillParseError,
+    parse_skill_markdown,
+    validate_files,
+)
 
 router = APIRouter(prefix="/v1/skills")
 
 
 class SkillCreateRequest(BaseModel):
     content: str
+    files: dict[str, str] | None = None
 
 
 class SkillToggleRequest(BaseModel):
@@ -40,9 +46,19 @@ def create_skill(
 ) -> dict:
     try:
         manifest = parse_skill_markdown(req.content)
+        files = validate_files(req.files)
     except SkillParseError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    skill = skills_repo.upsert(db, principal.tenant_id, manifest)
+    skill = skills_repo.upsert(db, principal.tenant_id, manifest, files=files)
+    audit.record(
+        db,
+        principal.tenant_id,
+        principal.principal_id,
+        "skill.create",
+        "skill",
+        skill.id,
+        {"name": skill.name},
+    )
     return _view(skill)
 
 

@@ -26,6 +26,8 @@ description: 无脚本权限
 正文
 """
 
+FILES = {"scripts/fetch.mjs": "console.log('ok')"}
+
 
 def make_session():
     engine = create_engine("sqlite://")
@@ -40,16 +42,50 @@ def test_requires_script_exec_permission():
         run_skill_script(skill, "fetch")
 
 
-def test_returns_sandbox_unavailable_by_default():
+def test_missing_script_file_rejected():
     db = make_session()
     skill = skills_repo.upsert(db, "t1", parse_skill_markdown(VALID))
+    with pytest.raises(SkillScriptError):
+        run_skill_script(skill, "fetch")
+
+
+def test_returns_sandbox_unavailable_without_image():
+    db = make_session()
+    skill = skills_repo.upsert(db, "t1", parse_skill_markdown(VALID), files=FILES)
     result = run_skill_script(skill, "fetch")
     assert result["ok"] is False
     assert result["status"] == "sandbox_unavailable"
 
 
+class _DummyProc:
+    returncode = 0
+    stdout = "ok"
+    stderr = ""
+
+
+def test_runs_in_docker_sandbox(monkeypatch):
+    db = make_session()
+    skill = skills_repo.upsert(db, "t1", parse_skill_markdown(VALID), files=FILES)
+    monkeypatch.setattr(
+        "app.services.skill_scripts.settings.skill_sandbox_image", "sandbox:latest"
+    )
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        return _DummyProc()
+
+    monkeypatch.setattr("app.services.skill_scripts.subprocess.run", fake_run)
+    result = run_skill_script(skill, "fetch", stdin_text="input")
+    assert result["ok"] is True
+    assert "--network=none" in captured["command"]
+    assert "sandbox:latest" in captured["command"]
+    assert captured["kwargs"]["input"] == "input"
+
+
 def test_unknown_script_rejected():
     db = make_session()
-    skill = skills_repo.upsert(db, "t1", parse_skill_markdown(VALID))
+    skill = skills_repo.upsert(db, "t1", parse_skill_markdown(VALID), files=FILES)
     with pytest.raises(SkillScriptError):
         run_skill_script(skill, "missing")

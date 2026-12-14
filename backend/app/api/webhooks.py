@@ -1,12 +1,13 @@
+import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db
 from app.repositories import assistant
-from app.services import feishu
+from app.services import feishu, webhook_security
 
 router = APIRouter(prefix="/v1/webhooks")
 
@@ -70,21 +71,36 @@ def _ingest(
 
 
 @router.post("/github")
-def github_webhook(
-    body: dict,
+async def github_webhook(
+    request: Request,
     x_github_event: str | None = Header(default=None),
     x_github_delivery: str | None = Header(default=None),
+    x_hub_signature_256: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> dict:
+    raw = await request.body()
+    if not webhook_security.verify_github_signature(
+        settings.github_webhook_secret, raw, x_hub_signature_256
+    ):
+        raise HTTPException(status_code=401, detail="invalid github signature")
     if not x_github_delivery:
         raise HTTPException(status_code=400, detail="missing X-GitHub-Delivery")
+    body = json.loads(raw or b"{}")
     return _ingest(
         db, "github", x_github_delivery, x_github_event or "unknown", body
     )
 
 
 @router.post("/email")
-def email_webhook(body: dict, db: Session = Depends(get_db)) -> dict:
+def email_webhook(
+    body: dict,
+    x_webhook_token: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not webhook_security.verify_webhook_token(
+        settings.webhook_token, x_webhook_token
+    ):
+        raise HTTPException(status_code=401, detail="invalid webhook token")
     external_id = body.get("message_id") or body.get("id")
     if not external_id:
         raise HTTPException(status_code=400, detail="missing message_id")
@@ -92,7 +108,15 @@ def email_webhook(body: dict, db: Session = Depends(get_db)) -> dict:
 
 
 @router.post("/calendar")
-def calendar_webhook(body: dict, db: Session = Depends(get_db)) -> dict:
+def calendar_webhook(
+    body: dict,
+    x_webhook_token: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not webhook_security.verify_webhook_token(
+        settings.webhook_token, x_webhook_token
+    ):
+        raise HTTPException(status_code=401, detail="invalid webhook token")
     external_id = body.get("event_id") or body.get("id")
     if not external_id:
         raise HTTPException(status_code=400, detail="missing event_id")

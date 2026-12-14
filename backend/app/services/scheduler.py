@@ -13,6 +13,34 @@ def next_run(cron: str, base: datetime) -> datetime:
     return croniter(cron, base).get_next(datetime)
 
 
+def trigger_now(db: Session, tenant_id: str, schedule_id: str) -> dict:
+    schedule = schedule_repo.get_schedule(db, tenant_id, schedule_id)
+    if schedule is None:
+        raise ValueError("schedule not found")
+    now = utcnow()
+    occurrence_key = now.isoformat()
+    run = schedule_repo.claim_occurrence(
+        db, tenant_id, schedule_id, now, occurrence_key
+    )
+    if run is None:
+        return {"status": "duplicate"}
+    template = schedule.input_template_json or {}
+    prompt = template.get("prompt") or f"scheduled task: {schedule.name}"
+    execution = exec_repo.create_execution(
+        db,
+        tenant_id,
+        "scheduler",
+        ExecutionCreateRequest(
+            prompt=str(prompt),
+            workspace_id=schedule.workspace_id,
+            agent_profile_id=schedule.agent_profile_id,
+        ),
+        idempotency_key=f"schedule:{schedule_id}:{occurrence_key}",
+    )
+    schedule_repo.mark_run(db, run, "EXECUTION_CREATED", execution.id)
+    return {"status": "triggered", "run_id": run.id, "execution_id": execution.id}
+
+
 def run_due_schedules(db: Session, now: datetime | None = None) -> dict[str, int]:
     now = now or utcnow()
     result = {"triggered": 0, "skipped": 0, "failed": 0}

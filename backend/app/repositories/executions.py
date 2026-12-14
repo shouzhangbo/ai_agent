@@ -136,6 +136,22 @@ def get_execution_by_workflow(db: Session, tenant_id: str, workflow_id: str) -> 
     return execution
 
 
+def list_executions(
+    db: Session,
+    tenant_id: str,
+    status: str | None = None,
+    workspace_id: str | None = None,
+    limit: int = 50,
+) -> list[Execution]:
+    stmt = select(Execution).where(Execution.tenant_id == tenant_id)
+    if status:
+        stmt = stmt.where(Execution.status == status)
+    if workspace_id:
+        stmt = stmt.where(Execution.workspace_id == workspace_id)
+    stmt = stmt.order_by(Execution.created_at.desc()).limit(limit)
+    return list(db.scalars(stmt))
+
+
 def list_steps(db: Session, tenant_id: str, execution_id: str) -> list[ExecutionStep]:
     return list(
         db.scalars(

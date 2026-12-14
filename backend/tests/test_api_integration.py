@@ -167,6 +167,46 @@ def test_approvals_and_artifact_metadata():
     assert detail.json()["file_name"] == "a.txt"
 
 
+def test_webhook_execution_input_is_idempotent():
+    resp = client.post(
+        "/v1/executions",
+        headers={**AUTH, "Idempotency-Key": "wh-1"},
+        json={"prompt": "webhook"},
+    )
+    execution_id = resp.json()["execution"]["id"]
+
+    first = client.post(
+        f"/v1/webhooks/executions/{execution_id}",
+        json={"message_id": "w-1"},
+    )
+    assert first.status_code == 200
+    assert first.json()["signaled"] is False
+
+    second = client.post(
+        f"/v1/webhooks/executions/{execution_id}",
+        json={"message_id": "w-1"},
+    )
+    assert second.status_code == 200
+    assert second.json()["deduped"] is True
+
+
+def test_schedule_pause_resume():
+    resp = client.post(
+        "/v1/schedules",
+        headers=AUTH,
+        json={"name": "pause-me", "cron": "*/5 * * * *"},
+    )
+    schedule_id = resp.json()["id"]
+
+    paused = client.post(f"/v1/schedules/{schedule_id}/pause", headers=AUTH)
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "paused"
+
+    resumed = client.post(f"/v1/schedules/{schedule_id}/resume", headers=AUTH)
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "active"
+
+
 def test_schedule_patch():
     resp = client.post(
         "/v1/schedules",

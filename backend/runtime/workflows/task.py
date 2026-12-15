@@ -9,6 +9,13 @@ with workflow.unsafe.imports_passed_through():
 
 @workflow.defn
 class TaskWorkflow:
+    def __init__(self) -> None:
+        self._user_input = None
+
+    @workflow.signal
+    def user_input(self, value) -> None:
+        self._user_input = value
+
     async def _event(self, tenant_id: str, execution_id: str, type_: str, payload: dict) -> None:
         await workflow.execute_activity(
             core.append_event,
@@ -75,10 +82,10 @@ class TaskWorkflow:
                 },
                 start_to_close_timeout=timedelta(seconds=30),
             )
-            if decision.get("decision") != "allow":
+            if decision.get("decision") == "deny":
                 result = {
                     "task": task_key,
-                    "error": "POLICY_DENIED" if decision.get("decision") == "deny" else "APPROVAL_REQUIRED",
+                    "error": "POLICY_DENIED",
                     "reason": decision.get("reason"),
                 }
                 await workflow.execute_activity(
@@ -99,6 +106,61 @@ class TaskWorkflow:
                     {"task": task_key, **result},
                 )
                 return result
+            if decision.get("decision") == "approval":
+                question = f"允许任务 {task_key} 执行工具 {tool.get('tool')}？"
+                approval = await workflow.execute_activity(
+                    core.create_approval,
+                    {
+                        "tenant_id": tenant_id,
+                        "execution_id": execution_id,
+                        "question": question,
+                        "input_schema": {"type": "object"},
+                    },
+                    start_to_close_timeout=timedelta(seconds=30),
+                )
+                self._user_input = None
+                await self._event(
+                    tenant_id,
+                    execution_id,
+                    "need_user_input",
+                    {"approval_id": approval["approval_id"], "question": question},
+                )
+                await workflow.wait_condition(
+                    lambda: self._user_input is not None, timeout=timedelta(days=7)
+                )
+                status = await workflow.execute_activity(
+                    core.consume_approval,
+                    {
+                        "tenant_id": tenant_id,
+                        "execution_id": execution_id,
+                        "approval_id": approval["approval_id"],
+                    },
+                    start_to_close_timeout=timedelta(seconds=30),
+                )
+                if status.get("status") != "APPROVED":
+                    result = {
+                        "task": task_key,
+                        "error": "APPROVAL_REJECTED",
+                        "reason": decision.get("reason"),
+                    }
+                    await workflow.execute_activity(
+                        core.set_task_status,
+                        {
+                            "tenant_id": tenant_id,
+                            "execution_id": execution_id,
+                            "task_key": task_key,
+                            "status": "FAILED",
+                            "result": result,
+                        },
+                        start_to_close_timeout=timedelta(seconds=30),
+                    )
+                    await self._event(
+                        tenant_id,
+                        execution_id,
+                        "task_policy_blocked",
+                        {"task": task_key, **result},
+                    )
+                    return result
             tool_result = await workflow.execute_activity(
                 core.mcp_call,
                 {

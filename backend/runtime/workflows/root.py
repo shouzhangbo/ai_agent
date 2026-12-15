@@ -18,6 +18,7 @@ class RootWorkflow:
         self._resumed = True
         self._attention_resolved = False
         self._user_input = None
+        self._child_ids: dict[str, str] = {}
 
     @workflow.signal
     def pause(self) -> None:
@@ -29,9 +30,16 @@ class RootWorkflow:
         self._attention_resolved = True
 
     @workflow.signal
-    def user_input(self, value) -> None:
+    async def user_input(self, value) -> None:
         self._user_input = value
         self._attention_resolved = True
+        for child_id in list(self._child_ids.values()):
+            try:
+                await workflow.get_external_workflow_handle(child_id).signal(
+                    "user_input", value
+                )
+            except Exception:  # noqa: BLE001
+                continue
 
     async def _checkpoint(self) -> None:
         await workflow.wait_condition(lambda: self._resumed)
@@ -74,13 +82,13 @@ class RootWorkflow:
             },
             start_to_close_timeout=timedelta(seconds=30),
         )
+        self._user_input = None
         await self._event(
             tenant_id,
             execution_id,
             "need_user_input",
             {"approval_id": approval["approval_id"], "question": f"允许执行工具 {tool_name}？"},
         )
-        self._user_input = None
         await workflow.wait_condition(
             lambda: self._user_input is not None, timeout=timedelta(days=7)
         )
@@ -126,11 +134,13 @@ class RootWorkflow:
                     "task_def": definitions[key],
                     "prompt": inp.get("prompt", ""),
                 }
+                child_id = f"task:{tenant_id}:{execution_id}:{key}"
+                self._child_ids[key] = child_id
                 running[key] = asyncio.create_task(
                     workflow.execute_child_workflow(
                         TaskWorkflow.run,
                         child_input,
-                        id=f"task:{tenant_id}:{execution_id}:{key}",
+                        id=child_id,
                     )
                 )
             if not running:
@@ -142,6 +152,7 @@ class RootWorkflow:
                 if child not in done:
                     continue
                 del running[key]
+                self._child_ids.pop(key, None)
                 try:
                     completed[key] = child.result()
                 except Exception as exc:  # noqa: BLE001
@@ -160,6 +171,8 @@ class RootWorkflow:
                         continue
                     if policy == "needs_approval" and key not in attention_retried:
                         attention_retried.add(key)
+                        self._attention_resolved = False
+                        self._user_input = None
                         await self._event(
                             tenant_id,
                             execution_id,
@@ -180,8 +193,6 @@ class RootWorkflow:
                             },
                             start_to_close_timeout=timedelta(seconds=30),
                         )
-                        self._attention_resolved = False
-                        self._user_input = None
                         await workflow.wait_condition(
                             lambda: self._attention_resolved
                             or self._user_input is not None,
@@ -243,14 +254,14 @@ class RootWorkflow:
                 },
                 start_to_close_timeout=timedelta(seconds=30),
             )
+            self._attention_resolved = False
+            self._user_input = None
             await self._event(
                 tenant_id,
                 execution_id,
                 "need_user_input",
                 {"reason": "evaluation_gaps", "gaps": evaluation.get("gaps")},
             )
-            self._attention_resolved = False
-            self._user_input = None
             await workflow.wait_condition(
                 lambda: self._attention_resolved or self._user_input is not None,
                 timeout=timedelta(days=7),
@@ -330,6 +341,7 @@ class RootWorkflow:
                 },
                 start_to_close_timeout=timedelta(seconds=30),
             )
+            self._user_input = None
             await self._event(
                 tenant_id,
                 execution_id,
@@ -339,7 +351,6 @@ class RootWorkflow:
                     "question": "允许执行该任务？",
                 },
             )
-            self._user_input = None
             await workflow.wait_condition(
                 lambda: self._user_input is not None, timeout=timedelta(days=7)
             )

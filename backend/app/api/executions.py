@@ -555,10 +555,19 @@ async def submit_input(
         execution = repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
-    if req.message_id and execution_input.find_input(
-        db, principal.tenant_id, req.message_id
-    ) is not None:
-        return {"status": "duplicate"}
+    if req.message_id:
+        existing = execution_input.find_input(
+            db, principal.tenant_id, req.message_id
+        )
+        if existing is not None:
+            if existing.request_hash != execution_input.input_request_hash(
+                req.decision, req.response
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="message_id reused with different input",
+                )
+            return {"status": "duplicate"}
     if req.approval_id:
         try:
             approval_repo.decide(
@@ -570,6 +579,15 @@ async def submit_input(
             )
         except approval_repo.NotFound:
             raise HTTPException(status_code=404, detail="approval not found")
+        audit.record(
+            db,
+            principal.tenant_id,
+            principal.principal_id,
+            "approval.decide",
+            "approval",
+            req.approval_id,
+            {"execution_id": execution_id, "decision": req.decision},
+        )
     repo.set_status(db, principal.tenant_id, execution_id, "RUNNING")
     payload = req.model_dump()
     try:

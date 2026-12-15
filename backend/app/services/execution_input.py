@@ -10,6 +10,13 @@ from app.repositories import approvals as approval_repo
 from app.repositories import executions as exec_repo
 
 
+def input_request_hash(decision: str | None, response: dict | None) -> str:
+    payload = json.dumps(
+        {"decision": decision, "response": response}, sort_keys=True
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 def apply_input(
     db: Session,
     tenant_id: str,
@@ -53,9 +60,6 @@ def record_input(
     decision: str | None = None,
     response: dict | None = None,
 ) -> None:
-    payload = json.dumps(
-        {"decision": decision, "response": response}, sort_keys=True
-    )
     db.add(
         IdempotencyRecord(
             id=str(uuid.uuid4()),
@@ -63,7 +67,7 @@ def record_input(
             execution_id=execution_id,
             operation="execution_input",
             idempotency_key=message_id,
-            request_hash=hashlib.sha256(payload.encode()).hexdigest(),
+            request_hash=input_request_hash(decision, response),
             status="succeeded",
             created_at=utcnow(),
         )

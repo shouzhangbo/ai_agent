@@ -102,7 +102,7 @@ def resolve_tool(db: Session, tenant_id: str, tool_name: str):
                 McpTool.namespaced_name == tool_name,
             ),
         )
-        .order_by(McpServer.created_at)
+        .order_by(McpServer.created_at, McpServer.id)
     ).first()
 
 

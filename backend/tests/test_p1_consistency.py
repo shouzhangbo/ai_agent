@@ -102,6 +102,13 @@ def test_input_message_id_is_idempotent(monkeypatch):
     assert second.status_code == 202
     assert second.json()["status"] == "duplicate"
 
+    conflict = client.post(
+        f"/v1/executions/{execution.id}/input",
+        headers=AUTH,
+        json={"message_id": "m-1", "response": {"ok": False}},
+    )
+    assert conflict.status_code == 409
+
     with SessionLocal() as db:
         rows = list(
             db.scalars(

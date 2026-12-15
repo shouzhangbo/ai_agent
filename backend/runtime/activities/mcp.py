@@ -1,8 +1,7 @@
 from typing import Any
 
-import httpx
-
 from app.config import settings
+from app.services import mcp_client
 
 
 def parse_tool_result(data: dict[str, Any]) -> dict[str, Any]:
@@ -34,7 +33,5 @@ async def call_tool(tool: str, args: dict[str, Any]) -> dict[str, Any]:
         "method": "tools/call",
         "params": {"name": tool, "arguments": args},
     }
-    async with httpx.AsyncClient(timeout=60) as client:
-        resp = await client.post(settings.mcp_endpoint, json=payload)
-        resp.raise_for_status()
-        return parse_tool_result(resp.json())
+    data = await mcp_client.post_json(settings.mcp_endpoint, payload, timeout=60)
+    return parse_tool_result(data)

@@ -13,15 +13,17 @@ SKILL_BUDGET_CHARS = 12000
 
 
 def assemble_agent_context(
-    db: Session, tenant_id: str, execution_id: str
+    db: Session,
+    tenant_id: str,
+    execution_id: str,
+    agent_profile_id: str | None = None,
 ) -> dict:
     execution = exec_repo.get_execution(db, tenant_id, execution_id)
 
     profile = None
-    if execution.agent_profile_id:
-        profile = profile_repo.get_profile(
-            db, tenant_id, execution.agent_profile_id
-        )
+    profile_id = agent_profile_id or execution.agent_profile_id
+    if profile_id:
+        profile = profile_repo.get_profile(db, tenant_id, profile_id)
     system = (profile.system_prompt if profile else None) or DEFAULT_SYSTEM
 
     principal_id = execution.created_by or "assistant"
@@ -57,6 +59,8 @@ def assemble_agent_context(
         "system": assembled["system"],
         "context_blocks": assembled["memory"] + assembled["skills"],
         "model_settings": (profile.model_config if profile else None) or {},
+        "budget": (profile.budget_json if profile else None) or {},
+        "agent_profile_id": profile.id if profile else None,
         "skills_injected": injected,
         "skills_skipped": skipped,
         "dropped": assembled["dropped"],

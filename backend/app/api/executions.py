@@ -1,5 +1,8 @@
 import asyncio
+import base64
+import hashlib
 import json
+import re
 import time
 import uuid
 
@@ -7,6 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,9 +19,13 @@ from app.config import settings
 from app.db import get_db
 from app.models import Artifact, utcnow
 from app.repositories import approvals as approval_repo
+from app.repositories import dispatches as dispatch_repo
 from app.repositories import executions as repo
 from app.repositories import tasks as tasks_repo
 from app.services import audit
+from app.services import execution_input
+from app.services import projections
+from app.services.artifacts import StorageUnavailable, upload_bytes
 from app.schemas import (
     CancelRequest,
     CreateExecutionResponse,
@@ -42,6 +50,15 @@ def create_execution(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
     key = idempotency_key or f"auto-{uuid.uuid4()}"
+    if (
+        settings.max_active_executions_per_tenant > 0
+        and repo.count_active_executions(db, principal.tenant_id)
+        >= settings.max_active_executions_per_tenant
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="tenant active execution quota exceeded",
+        )
     try:
         execution = repo.create_execution(
             db, principal.tenant_id, principal.principal_id, req, key
@@ -241,6 +258,87 @@ def get_tasks(
     ]
 
 
+class ArtifactUploadRequest(BaseModel):
+    file_name: str = Field(min_length=1, max_length=255)
+    mime_type: str | None = None
+    content_base64: str = Field(min_length=1)
+    metadata: dict[str, Any] | None = None
+
+
+@router.post("/executions/{execution_id}/artifacts", status_code=201)
+def upload_artifact(
+    execution_id: str,
+    req: ArtifactUploadRequest,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        repo.get_execution(db, principal.tenant_id, execution_id)
+    except repo.NotFound:
+        raise HTTPException(status_code=404, detail="execution not found")
+    try:
+        data = base64.b64decode(req.content_base64, validate=True)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=422, detail="invalid base64 content")
+    if len(data) > settings.artifact_max_bytes:
+        raise HTTPException(status_code=413, detail="artifact too large")
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", req.file_name)[:100]
+    object_key = (
+        f"{principal.tenant_id}/executions/{execution_id}/artifacts/"
+        f"{uuid.uuid4().hex}-{safe_name}"
+    )
+    try:
+        upload_bytes(object_key, data, req.mime_type)
+    except StorageUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    artifact = projections.record_artifact(
+        db,
+        principal.tenant_id,
+        execution_id,
+        object_key,
+        file_name=req.file_name,
+        mime_type=req.mime_type,
+        size_bytes=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        metadata=req.metadata,
+    )
+    step_id = f"artifact:{artifact.id}"
+    projections.start_step(
+        db,
+        principal.tenant_id,
+        execution_id,
+        step_id,
+        "file",
+        {"file_name": req.file_name},
+    )
+    projections.finish_step(
+        db,
+        principal.tenant_id,
+        execution_id,
+        step_id,
+        "SUCCEEDED",
+        output_summary={"file_name": req.file_name, "size_bytes": len(data)},
+        output_ref=object_key,
+    )
+    audit.record(
+        db,
+        principal.tenant_id,
+        principal.principal_id,
+        "artifact.upload",
+        "artifact",
+        artifact.id,
+        {"execution_id": execution_id, "size_bytes": len(data)},
+    )
+    return {
+        "id": artifact.id,
+        "file_name": artifact.file_name,
+        "mime_type": artifact.mime_type,
+        "size_bytes": artifact.size_bytes,
+        "sha256": artifact.sha256,
+        "object_key": artifact.object_key,
+    }
+
+
 @router.get("/executions/{execution_id}/artifacts")
 def get_artifacts(
     execution_id: str,
@@ -362,6 +460,25 @@ async def cancel(
         execution = repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
+    if execution.status in {"PENDING", "QUEUED"}:
+        dispatch_repo.mark_cancelled_for_execution(db, execution_id)
+        repo.set_status(
+            db,
+            principal.tenant_id,
+            execution_id,
+            "CANCELLED",
+            cancel_requested_at=utcnow(),
+        )
+        audit.record(
+            db,
+            principal.tenant_id,
+            principal.principal_id,
+            "execution.cancel",
+            "execution",
+            execution_id,
+            {"before_dispatch": True},
+        )
+        return {"status": "CANCELLED"}
     repo.set_status(
         db, principal.tenant_id, execution_id, "CANCELLING", cancel_requested_at=utcnow()
     )
@@ -436,6 +553,10 @@ async def submit_input(
         execution = repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
+    if req.message_id and execution_input.find_input(
+        db, principal.tenant_id, req.message_id
+    ) is not None:
+        return {"status": "duplicate"}
     if req.approval_id:
         try:
             approval_repo.decide(
@@ -453,6 +574,15 @@ async def submit_input(
         await _signal(execution.workflow_id, "user_input", payload)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
+    if req.message_id:
+        execution_input.record_input(
+            db,
+            principal.tenant_id,
+            execution_id,
+            req.message_id,
+            req.decision,
+            req.response,
+        )
     return {"status": "accepted"}
 
 

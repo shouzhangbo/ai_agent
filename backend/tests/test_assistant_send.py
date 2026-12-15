@@ -8,6 +8,8 @@ import app.models  # noqa: F401
 from app.db import Base
 from app.models import AssistantAction
 from app.repositories import assistant
+from app.repositories import executions as exec_repo
+from app.schemas import ExecutionCreateRequest
 from app.services.assistant_actions import ApprovalRequired, send_draft
 
 
@@ -55,6 +57,24 @@ def test_send_with_approval_executes():
     assert result["status"] == "executed"
     action = db.get(AssistantAction, action_id)
     assert action.status == "executed"
+
+
+def test_send_records_message_step_for_linked_execution():
+    db = make_session()
+    execution = exec_repo.create_execution(
+        db, "t1", "u1", ExecutionCreateRequest(prompt="msg"), "msg-exec"
+    )
+    action_id = make_draft(db)
+    action = db.get(AssistantAction, action_id)
+    action.execution_id = execution.id
+    db.commit()
+
+    async def fake(text: str) -> str:
+        return "sent"
+
+    asyncio.run(send_draft(db, "t1", action_id, approved=True, send=fake))
+    steps = exec_repo.list_steps(db, "t1", execution.id)
+    assert any(step.step_type == "message" and step.status == "SUCCEEDED" for step in steps)
 
 
 def test_l3_auto_send_without_approval():

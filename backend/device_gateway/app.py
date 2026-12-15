@@ -17,6 +17,7 @@ class InternalCallRequest(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
     execution_id: str | None = None
     step_id: str | None = None
+    epoch: int | None = None
     timeout_seconds: float | None = None
 
 
@@ -36,6 +37,7 @@ async def internal_call(
             execution_id=req.execution_id,
             step_id=req.step_id,
             timeout=req.timeout_seconds,
+            epoch=req.epoch,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))

@@ -9,6 +9,7 @@ from app.repositories import mcp as mcp_repo
 from app.security.urls import check_outbound_url
 from app.services import audit
 from app.services.mcp_invoke import invoke_tool as invoke_mcp_tool
+from app.services.mcp_registry import discover_and_upsert
 
 router = APIRouter(prefix="/v1")
 
@@ -63,6 +64,45 @@ def get_server(
         "health": server.health,
         "capabilities": server.capabilities_json,
     }
+
+
+@router.get("/mcp-servers/{server_id}/health")
+def server_health(
+    server_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    server = mcp_repo.get_server(db, principal.tenant_id, server_id)
+    if server is None:
+        raise HTTPException(status_code=404, detail="server not found")
+    return {"id": server.id, "health": server.health, "capabilities": server.capabilities_json}
+
+
+@router.post("/mcp-servers/{server_id}/discover")
+async def discover_server(
+    server_id: str,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    if "operator" not in principal.roles and settings.app_env != "dev":
+        raise HTTPException(status_code=403, detail="operator role required")
+    server = mcp_repo.get_server(db, principal.tenant_id, server_id)
+    if server is None:
+        raise HTTPException(status_code=404, detail="server not found")
+    try:
+        result = await discover_and_upsert(db, principal.tenant_id, server)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"discovery failed: {exc}")
+    audit.record(
+        db,
+        principal.tenant_id,
+        principal.principal_id,
+        "mcp.discover",
+        "mcp_server",
+        server_id,
+        result,
+    )
+    return {"server_id": server_id, "health": server.health, **result}
 
 
 @router.get("/mcp-servers")

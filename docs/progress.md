@@ -99,11 +99,31 @@
 | P0-3 | Reconciler / Recovery / NEEDS_ATTENTION | ✅ | `services/reconciler.py`、`reconciler/main.py`（Temporal describe → 修正投影）、compose `reconciler` 服务；评估缺口/任务待审批进入 `NEEDS_ATTENTION` 并等待 resume；`tests/test_reconciler.py` |
 | P0-4 | Policy Engine / 风险审批 | ✅ | `services/policy.py`（allowlist/风险分级/读写）、`core.check_tool_policy`（按注册工具 `risk_level` 解析）、工作流工具调用前门禁；`tests/test_tool_policy.py` |
 
+## P1 一致性与安全补齐（2026-12-15）
+
+| # | 任务 | 状态 | 证据/备注 |
+|---|---|---|---|
+| P1-5 | MCP 发现/连接池/健康/stdio/指纹 | ✅ | `services/mcp_registry.py`、`services/mcp_client.py`、`POST /mcp-servers/{id}/discover`、`GET .../health`；指纹漂移与风险映射；stdio 需 `MCP_ALLOW_STDIO` |
+| P1-6 | 租户并发配额 + API 限流 | ✅ | `max_active_executions_per_tenant`、`max_parallel_tasks_per_execution`、`security/rate_limit.py` 中间件；超限 429 |
+| P1-7 | 调度时区 + 补跑 | ✅ | `scheduler.next_run(..., timezone)`、`POST /schedules/{id}/backfill`、occurrence 去重 |
+| P1-8 | PENDING 取消联动 dispatch | ✅ | `dispatches.mark_cancelled_for_execution`、cancel 对 PENDING/QUEUED 直接置 CANCELLED |
+| P1-9 | `/input` 幂等 + 审批过期 | ✅ | `execution_input.find_input/record_input`、`Approval.expires_at` 默认 7 天，过期置 `EXPIRED` |
+| P1-10 | 设备 epoch / per-task Profile+预算 | ✅ | dispatch 携带 `host_epoch`；Gateway 校验 device/epoch；TaskWorkflow 使用 `task_def.agentProfile` 与 profile `budget_json` |
+| P1-11 | OpenTelemetry 埋点入口 | 🟡 | `observability/tracing.py` + HTTP span；需安装/初始化 OTel SDK 后生效 |
+
+## P2 能力扩展补齐（2026-12-15）
+
+| # | 任务 | 状态 | 证据/备注 |
+|---|---|---|---|
+| P2-12 | Artifact 上传 + file/message step | ✅ | `POST /executions/{id}/artifacts`、`artifacts.upload_bytes`、`projections` 写 `file`/`message` step |
+| P2-13 | hzb_qoder TS Connector + 本地 UI | 🟡 | `integrations/connector-ts` 参考实现；跨仓接入与 UI 未做 |
+| P2-14 | 真实栈 E2E/DR/压测/灰度 | ⛔ | Docker 镜像源与 Temporal test-server 下载仍阻塞 |
+
 ## 横切与阻塞
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 单元/仓储测试 | ✅ | 153 passed + 1 skipped，SQLite |
+| 单元/仓储测试 | ✅ | 168 passed + 1 skipped，SQLite |
 | ASGI 集成测试 | ✅ | `tests/test_api_integration.py`（执行/助理/Skill/调度/Profile/Workspace/MCP/Webhook 输入） |
 | 真实分支测试 | ✅ | `test_llm_http`、`test_mcp_http`（fake AsyncClient）、`test_artifacts`（对象存储降级） |
 | Activity 层测试 | ✅ | `tests/test_activities.py`（状态/事件 seq/计划/任务状态/上下文装配） |

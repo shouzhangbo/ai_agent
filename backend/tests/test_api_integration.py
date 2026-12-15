@@ -260,27 +260,12 @@ def test_tool_invoke_endpoint(monkeypatch):
         )
         mcp_repo.create_tool(db, server.id, "echo", "mcp:invoke:echo")
 
-    class _Resp:
-        def raise_for_status(self) -> None:
-            return None
+    async def _fake_post(endpoint, payload, timeout=30):
+        return {"result": {"content": [{"type": "text", "text": "ok"}]}}
 
-        def json(self) -> dict:
-            return {"result": {"content": [{"type": "text", "text": "ok"}]}}
-
-    class _Client:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def post(self, *args, **kwargs):
-            return _Resp()
-
-    monkeypatch.setattr("app.services.mcp_invoke.httpx.AsyncClient", _Client)
+    monkeypatch.setattr(
+        "app.services.mcp_invoke.mcp_client.post_json", _fake_post
+    )
     result = client.post(
         "/v1/tools/mcp:invoke:echo/invoke", headers=AUTH, json={"args": {}}
     )

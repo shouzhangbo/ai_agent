@@ -19,13 +19,7 @@ def apply_input(
     decision: str | None = None,
     response: dict | None = None,
 ) -> tuple[Execution, bool]:
-    existing = db.scalar(
-        select(IdempotencyRecord).where(
-            IdempotencyRecord.tenant_id == tenant_id,
-            IdempotencyRecord.operation == "webhook_input",
-            IdempotencyRecord.idempotency_key == message_id,
-        )
-    )
+    existing = find_input(db, tenant_id, message_id)
     if existing is not None:
         return exec_repo.get_execution(db, tenant_id, execution_id), False
 
@@ -35,7 +29,30 @@ def apply_input(
             db, tenant_id, approval_id, decision or "reject", response
         )
     exec_repo.set_status(db, tenant_id, execution_id, "RUNNING")
+    record_input(db, tenant_id, execution_id, message_id, decision, response)
+    return execution, True
 
+
+def find_input(
+    db: Session, tenant_id: str, message_id: str
+) -> IdempotencyRecord | None:
+    return db.scalar(
+        select(IdempotencyRecord).where(
+            IdempotencyRecord.tenant_id == tenant_id,
+            IdempotencyRecord.operation.in_(("execution_input", "webhook_input")),
+            IdempotencyRecord.idempotency_key == message_id,
+        )
+    )
+
+
+def record_input(
+    db: Session,
+    tenant_id: str,
+    execution_id: str,
+    message_id: str,
+    decision: str | None = None,
+    response: dict | None = None,
+) -> None:
     payload = json.dumps(
         {"decision": decision, "response": response}, sort_keys=True
     )
@@ -44,7 +61,7 @@ def apply_input(
             id=str(uuid.uuid4()),
             tenant_id=tenant_id,
             execution_id=execution_id,
-            operation="webhook_input",
+            operation="execution_input",
             idempotency_key=message_id,
             request_hash=hashlib.sha256(payload.encode()).hexdigest(),
             status="succeeded",
@@ -52,4 +69,3 @@ def apply_input(
         )
     )
     db.commit()
-    return execution, True

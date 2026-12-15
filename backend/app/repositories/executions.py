@@ -73,6 +73,9 @@ def create_execution(
         prompt=req.prompt,
         input_json={"input": req.input, "metadata": req.metadata},
         agent_profile_id=req.agent_profile_id,
+        host_type="local" if req.device_id else "cloud",
+        host_device_id=req.device_id,
+        host_epoch=1,
         max_duration_seconds=req.max_duration_seconds,
         last_event_seq=0,
         created_at=now,
@@ -106,6 +109,7 @@ def create_execution(
                 "created_by": principal_id,
                 "agent_profile_id": req.agent_profile_id,
                 "device_id": req.device_id,
+                "host_epoch": 1,
                 "prompt": req.prompt,
                 "input": req.input,
                 "workflow_version": settings.workflow_version,
@@ -231,6 +235,24 @@ def list_unsettled_executions(db: Session, limit: int = 200) -> list[Execution]:
             .order_by(Execution.updated_at)
             .limit(limit)
         )
+    )
+
+
+def count_active_executions(db: Session, tenant_id: str) -> int:
+    from sqlalchemy import func
+
+    return int(
+        db.scalar(
+            select(func.count())
+            .select_from(Execution)
+            .where(
+                Execution.tenant_id == tenant_id,
+                Execution.status.in_(
+                    ("PENDING", "QUEUED", "RUNNING", "RECOVERING", "PAUSED", "CANCELLING")
+                ),
+            )
+        )
+        or 0
     )
 
 

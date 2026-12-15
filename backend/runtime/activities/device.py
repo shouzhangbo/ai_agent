@@ -33,6 +33,7 @@ async def local_tool_call(req: dict[str, Any]) -> dict[str, Any]:
         "args": req.get("args") or {},
         "execution_id": req.get("execution_id"),
         "step_id": req.get("step_id"),
+        "epoch": req.get("epoch"),
         "timeout_seconds": timeout,
     }
     started = utcnow()

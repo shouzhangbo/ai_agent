@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,7 +9,7 @@ from app.auth import Principal, get_principal
 from app.db import get_db
 from app.models import utcnow
 from app.repositories import schedules as schedule_repo
-from app.services.scheduler import next_run, trigger_now
+from app.services.scheduler import backfill_schedule, next_run, trigger_now
 
 router = APIRouter(prefix="/v1/schedules")
 
@@ -40,7 +41,7 @@ def create_schedule(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        nxt = next_run(req.cron, utcnow())
+        nxt = next_run(req.cron, utcnow(), req.timezone)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=f"invalid cron: {exc}")
     schedule = schedule_repo.create_schedule(
@@ -80,9 +81,14 @@ def update_schedule(
     db: Session = Depends(get_db),
 ) -> dict:
     next_run_at = None
+    current = schedule_repo.get_schedule(db, principal.tenant_id, schedule_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="schedule not found")
     if req.cron:
         try:
-            next_run_at = next_run(req.cron, utcnow())
+            next_run_at = next_run(
+                req.cron, utcnow(), req.timezone or current.timezone
+            )
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=422, detail=f"invalid cron: {exc}")
     schedule = schedule_repo.update_schedule(
@@ -157,3 +163,35 @@ def trigger_schedule(
         return trigger_now(db, principal.tenant_id, schedule_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+class BackfillRequest(BaseModel):
+    start: datetime
+    end: datetime
+    limit: int = Field(default=100, ge=1, le=500)
+
+
+def _utc_naive(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+@router.post("/{schedule_id}/backfill")
+def backfill(
+    schedule_id: str,
+    req: BackfillRequest,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return backfill_schedule(
+            db,
+            principal.tenant_id,
+            schedule_id,
+            _utc_naive(req.start),
+            _utc_naive(req.end),
+            req.limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))

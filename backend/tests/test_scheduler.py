@@ -8,7 +8,7 @@ import app.models  # noqa: F401
 from app.db import Base
 from app.models import Execution
 from app.repositories import schedules as schedule_repo
-from app.services.scheduler import next_run, run_due_schedules
+from app.services.scheduler import backfill_schedule, next_run, run_due_schedules
 
 
 def make_session():
@@ -57,3 +57,27 @@ def test_run_due_schedule_creates_execution():
     runs = schedule_repo.list_schedules(db, "t1")
     assert any(s.id == schedule.id for s in runs)
     assert db.query(Execution).count() == 1
+
+
+def test_next_run_applies_timezone():
+    base = datetime(2026, 1, 1, 0, 0, 0)
+    occurrence = next_run("0 9 * * *", base, "Asia/Shanghai")
+    assert occurrence == datetime(2026, 1, 1, 1, 0, 0)
+
+
+def test_backfill_is_idempotent():
+    db = make_session()
+    schedule = schedule_repo.create_schedule(
+        db, "t1", "five", "*/5 * * * *", "UTC", {"prompt": "x"}, None, None,
+        datetime(2026, 1, 1, 0, 0, 0),
+    )
+    start = datetime(2026, 1, 1, 0, 0, 0)
+    end = datetime(2026, 1, 1, 0, 10, 0)
+    first = backfill_schedule(db, "t1", schedule.id, start, end)
+    assert first["triggered"] == 2
+    assert db.query(Execution).count() == 2
+
+    second = backfill_schedule(db, "t1", schedule.id, start, end)
+    assert second["triggered"] == 0
+    assert second["skipped"] == 2
+    assert db.query(Execution).count() == 2

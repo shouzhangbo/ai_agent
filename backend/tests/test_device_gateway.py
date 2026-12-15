@@ -8,6 +8,8 @@ import app.models  # noqa: F401
 from app.db import Base
 from app.device.gateway import DeviceGateway
 from app.repositories import devices as repo
+from app.repositories import executions as exec_repo
+from app.schemas import ExecutionCreateRequest
 
 
 def make_factory():
@@ -112,6 +114,39 @@ def test_call_tool_roundtrip_and_invocation_recorded():
         invocation = repo.get_invocation(db, "t1", result["requestId"])
         assert invocation is not None
         assert invocation.status == "ok"
+
+
+def test_call_tool_enforces_execution_epoch():
+    factory = make_factory()
+    gateway = DeviceGateway(db_factory=factory)
+    transport = FakeTransport()
+    gateway.attach("t1", "dev1", transport)
+    asyncio.run(gateway.on_message("t1", "dev1", register_message()))
+    with factory() as db:
+        execution = exec_repo.create_execution(
+            db,
+            "t1",
+            "u1",
+            ExecutionCreateRequest(prompt="device", device_id="dev1"),
+            "epoch-1",
+        )
+
+    async def mismatch():
+        try:
+            await gateway.call_tool(
+                "t1",
+                "dev1",
+                "echo",
+                {"query": "hi"},
+                execution_id=execution.id,
+                epoch=2,
+                timeout=1,
+            )
+        except RuntimeError as exc:
+            return str(exc)
+        return None
+
+    assert "epoch" in asyncio.run(mismatch())
 
 
 def test_register_resume_action_resend_result():

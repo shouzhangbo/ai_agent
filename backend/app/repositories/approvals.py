@@ -1,9 +1,12 @@
 import uuid
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Approval, utcnow
+
+APPROVAL_TTL = timedelta(days=7)
 
 
 class NotFound(Exception):
@@ -17,6 +20,7 @@ def create_approval(
     step_id: str | None,
     question: str | None,
     input_schema: dict | None,
+    expires_at=None,
 ) -> Approval:
     approval = Approval(
         id=str(uuid.uuid4()),
@@ -26,6 +30,7 @@ def create_approval(
         status="WAITING",
         question=question,
         input_schema=input_schema,
+        expires_at=expires_at or (utcnow() + APPROVAL_TTL),
         created_at=utcnow(),
     )
     db.add(approval)
@@ -70,6 +75,11 @@ def decide(
         raise NotFound("approval not found")
     if approval.status != "WAITING":
         return approval  # idempotent: only the first decision wins
+    if approval.expires_at is not None and approval.expires_at <= utcnow():
+        approval.status = "EXPIRED"
+        approval.consumed_at = utcnow()
+        db.commit()
+        return approval
     status = (
         "APPROVED"
         if str(decision).lower() in {"approve", "approved", "yes"}

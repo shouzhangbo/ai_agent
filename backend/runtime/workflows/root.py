@@ -5,6 +5,7 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from app.config import settings
     from runtime.activities import core, device
     from runtime.workflows.dag import compute_ready_tasks
     from runtime.workflows.task import TaskWorkflow
@@ -392,7 +393,10 @@ class RootWorkflow:
                 execution_id,
                 tasks,
                 inp,
-                int((plan or {}).get("maxParallelTasks") or 4),
+                min(
+                    int((plan or {}).get("maxParallelTasks") or 4),
+                    settings.max_parallel_tasks_per_execution,
+                ),
             )
 
         tool_result = None
@@ -448,6 +452,7 @@ class RootWorkflow:
                             "execution_id": execution_id,
                             "logical_step_id": f"root.tool.{step}",
                             "device_id": device_id,
+                            "epoch": inp.get("host_epoch"),
                             "tool": tool_name,
                             "args": tool.get("args"),
                         },

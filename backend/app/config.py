@@ -52,6 +52,15 @@ class Settings(BaseSettings):
 
     dispatcher_poll_seconds: float = 1.0
     relay_poll_seconds: float = 1.0
+    max_active_executions_per_tenant: int = 20
+    max_parallel_tasks_per_execution: int = 8
+    api_rate_limit_per_minute: int = 600
+    rate_limit_backend: str = "memory"  # memory | redis
+    mcp_allow_stdio: bool = False
+    mcp_discovery_timeout_seconds: float = 10.0
+    artifact_max_bytes: int = 10 * 1024 * 1024
+    otel_enabled: bool = False
+    otel_service_name: str = "ai-agent-cloud"
 
 
 settings = Settings()

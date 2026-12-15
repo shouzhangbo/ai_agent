@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models import AssistantAction
 from app.repositories import assistant as assistant_repo
-from app.services import notifier
+from app.services import notifier, projections
 
 Sender = Callable[[str], Awaitable[str]]
 
@@ -44,7 +44,38 @@ async def send_draft(
         raise ApprovalRequired("approval required to send draft")
 
     text = (action.result_json or {}).get("draft", "")
-    outcome = await send(text)
+    step_id = f"message:{action.id}"
+    if action.execution_id:
+        projections.start_step(
+            db,
+            tenant_id,
+            action.execution_id,
+            step_id,
+            "message",
+            {"action_id": action.id, "channel": "assistant"},
+        )
+    try:
+        outcome = await send(text)
+    except Exception as exc:  # noqa: BLE001
+        if action.execution_id:
+            projections.finish_step(
+                db,
+                tenant_id,
+                action.execution_id,
+                step_id,
+                "FAILED",
+                error={"message": str(exc)},
+            )
+        raise
+    if action.execution_id:
+        projections.finish_step(
+            db,
+            tenant_id,
+            action.execution_id,
+            step_id,
+            "SUCCEEDED" if outcome == "sent" else "FAILED",
+            output_summary={"delivery": outcome},
+        )
     action.status = (
         "executed" if outcome == "sent" else "skipped" if outcome == "skipped" else "failed"
     )

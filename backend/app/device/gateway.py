@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import utcnow
+from app.models import Execution, utcnow
 from app.repositories import assistant as assistant_repo
 from app.repositories import devices as device_repo
 
@@ -232,11 +232,23 @@ class DeviceGateway:
         execution_id: str | None = None,
         step_id: str | None = None,
         timeout: float | None = None,
+        epoch: int | None = None,
     ) -> dict[str, Any]:
         if (tenant_id, device_id) not in self._transports:
             raise RuntimeError("device offline")
         timeout = timeout or settings.device_tool_timeout_seconds
         with self._db_factory() as db:
+            if execution_id:
+                execution = db.get(Execution, execution_id)
+                if execution is not None:
+                    if execution.tenant_id != tenant_id:
+                        raise RuntimeError("execution tenant mismatch")
+                    if execution.host_device_id and execution.host_device_id != device_id:
+                        raise RuntimeError("execution bound to another device")
+                    if epoch is None:
+                        raise RuntimeError("execution epoch required")
+                    if int(epoch) != int(execution.host_epoch):
+                        raise RuntimeError("stale execution epoch")
             tool_row = device_repo.get_tool(db, tenant_id, device_id, tool)
             if tool_row is None:
                 raise RuntimeError("tool not allowed")
@@ -274,6 +286,7 @@ class DeviceGateway:
                 device_id=device_id,
                 request_id=request_id,
                 execution_id=execution_id,
+                epoch=epoch,
             ),
         )
         try:

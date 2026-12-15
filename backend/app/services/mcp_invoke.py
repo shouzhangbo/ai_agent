@@ -1,7 +1,6 @@
 from typing import Any
 
-import httpx
-
+from app.services import mcp_client
 from runtime.activities.mcp import parse_tool_result
 
 
@@ -14,7 +13,5 @@ async def invoke_tool(
         "method": "tools/call",
         "params": {"name": tool_name, "arguments": args},
     }
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(endpoint, json=payload)
-        resp.raise_for_status()
-        return parse_tool_result(resp.json())
+    data = await mcp_client.post_json(endpoint, payload, timeout=timeout)
+    return parse_tool_result(data)

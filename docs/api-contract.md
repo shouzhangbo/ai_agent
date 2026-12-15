@@ -178,7 +178,7 @@ Body：
 }
 ```
 
-`message_id` 用于去重。非法决策或 schema 不匹配返回 422。
+`message_id` 用于去重：同一 `message_id` 重复提交返回 `duplicate`，不会重复唤醒工作流。审批过期（默认 7 天）后决策会被置为 `EXPIRED`，工作流按拒绝处理。
 
 ## 4. SSE 事件流
 
@@ -241,9 +241,10 @@ data: {"schemaVersion":1,"executionId":"exec_...","seq":129,"type":"task_update"
 - `POST /v1/schedules/{id}/pause`
 - `POST /v1/schedules/{id}/resume`
 - `POST /v1/schedules/{id}/trigger`
+- `POST /v1/schedules/{id}/backfill`（`start`/`end`/`limit`，按 occurrence 去重补跑）
 - `GET /v1/schedules/{id}/runs`
 
-手动触发需要 occurrence key，可由 API 生成并返回。
+`cron` 按 `timezone` 解释，内部统一存 UTC；补跑不会推进 `next_run_at`。
 
 ## 6. MCP 管理
 
@@ -261,15 +262,20 @@ data: {"schemaVersion":1,"executionId":"exec_...","seq":129,"type":"task_update"
 }
 ```
 
-endpoint 必须通过 SSRF 策略校验，禁止访问元数据服务和未授权内网地址。
+endpoint 必须通过 SSRF 策略校验，禁止访问元数据服务和未授权内网地址。`transport=stdio` 需显式开启 `MCP_ALLOW_STDIO`。
 
-### 6.2 工具目录
+### 6.2 发现与健康
+
+- `POST /v1/mcp-servers/{id}/discover`：拉取 `tools/list`，写入/更新工具目录、风险等级与 fingerprint；fingerprint 变化计入 drift。
+- `GET /v1/mcp-servers/{id}/health`：返回 `healthy/unhealthy/unknown` 与最近发现信息。
+
+### 6.3 工具目录
 
 `GET /v1/tools?server_id=...`
 
 只返回当前租户和当前主体有权使用的工具。
 
-### 6.3 工具调用
+### 6.4 工具调用
 
 普通用户不直接调用工具，必须通过执行和权限策略。内部调试接口：
 
@@ -281,6 +287,7 @@ endpoint 必须通过 SSRF 策略校验，禁止访问元数据服务和未授�
 
 - `POST /v1/workspaces`
 - `GET /v1/workspaces/{id}`
+- `POST /v1/executions/{id}/artifacts`（JSON + base64，写入对象存储并登记 `file` step）
 - `GET /v1/executions/{id}/artifacts`
 - `GET /v1/artifacts/{id}/download`
 - `GET /v1/artifacts/{id}/preview`

@@ -128,7 +128,12 @@ async def build_agent_context(req: dict[str, Any]) -> dict[str, Any]:
     from app.services.agent_context import assemble_agent_context
 
     with SessionLocal() as db:
-        return assemble_agent_context(db, req["tenant_id"], req["execution_id"])
+        return assemble_agent_context(
+            db,
+            req["tenant_id"],
+            req["execution_id"],
+            req.get("agent_profile_id"),
+        )
 
 
 @activity.defn
@@ -181,6 +186,7 @@ async def llm_call(req: dict[str, Any]) -> dict[str, Any]:
                     execution_id=req.get("execution_id"),
                     model_or_tool=settings.llm_model,
                 )
+            result = {**result, "usage_tokens": tokens}
     except Exception as exc:  # noqa: BLE001
         if tenant_id and execution_id:
             with SessionLocal() as db:
@@ -342,6 +348,14 @@ async def consume_approval(req: dict[str, Any]) -> dict[str, Any]:
         )
         if approval is None:
             return {"status": "MISSING"}
+        if (
+            approval.status == "WAITING"
+            and approval.expires_at is not None
+            and approval.expires_at <= utcnow()
+        ):
+            approval.status = "EXPIRED"
+            approval.consumed_at = utcnow()
+            db.commit()
         return {"status": approval.status}
 
 

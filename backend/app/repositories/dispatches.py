@@ -47,3 +47,20 @@ def mark_cancelled(db: Session, dispatch_id: str) -> None:
     dispatch.status = "cancelled"
     dispatch.cancel_requested_at = utcnow()
     db.commit()
+
+
+def mark_cancelled_for_execution(db: Session, execution_id: str) -> int:
+    rows = list(
+        db.scalars(
+            select(WorkflowDispatch).where(
+                WorkflowDispatch.aggregate_id == execution_id,
+                WorkflowDispatch.status.in_(("pending", "submitting")),
+            )
+        )
+    )
+    now = utcnow()
+    for dispatch in rows:
+        dispatch.status = "cancelled"
+        dispatch.cancel_requested_at = now
+    db.commit()
+    return len(rows)

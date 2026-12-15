@@ -8,6 +8,7 @@ from app.db import SessionLocal
 from app.models import utcnow
 from app.repositories import approvals as approval_repo
 from app.repositories import executions as repo
+from app.repositories import mcp as mcp_repo
 from app.repositories import tasks as tasks_repo
 from app.repositories import usage as usage_repo
 from app.services import budget, evaluator, planner, policy, projections
@@ -221,6 +222,19 @@ async def mcp_call(req: dict[str, Any]) -> dict[str, Any]:
     execution_id = req.get("execution_id")
     tool_name = req.get("tool") or "unknown"
     risk = req.get("risk") or "medium"
+    call_name = tool_name
+    endpoint = req.get("endpoint")
+    transport = req.get("transport") or "streamable_http"
+    server_id = req.get("server_id")
+    if tenant_id and execution_id:
+        with SessionLocal() as db:
+            resolved = mcp_repo.resolve_tool(db, tenant_id, tool_name)
+            if resolved is not None:
+                tool_row, server_row = resolved
+                call_name = tool_row.tool_name
+                endpoint = server_row.endpoint
+                transport = server_row.transport
+                server_id = server_row.id
     if tenant_id and execution_id:
         with SessionLocal() as db:
             projections.start_step(
@@ -233,7 +247,12 @@ async def mcp_call(req: dict[str, Any]) -> dict[str, Any]:
             )
     started = utcnow()
     try:
-        result = await mcp.call_tool(req.get("tool"), req.get("args") or {})
+        result = await mcp.call_tool(
+            call_name,
+            req.get("args") or {},
+            endpoint=endpoint,
+            transport=transport,
+        )
     except Exception as exc:  # noqa: BLE001
         if tenant_id and execution_id:
             with SessionLocal() as db:
@@ -254,7 +273,7 @@ async def mcp_call(req: dict[str, Any]) -> dict[str, Any]:
                     "FAILED",
                     input_obj=req.get("args"),
                     error={"message": str(exc)},
-                    server_id=req.get("server_id"),
+                    server_id=server_id,
                 )
         raise
     duration_ms = int((utcnow() - started).total_seconds() * 1000)
@@ -277,7 +296,7 @@ async def mcp_call(req: dict[str, Any]) -> dict[str, Any]:
                 "SUCCEEDED",
                 input_obj=req.get("args"),
                 output_summary=result if isinstance(result, dict) else {"result": str(result)[:500]},
-                server_id=req.get("server_id"),
+                server_id=server_id,
                 duration_ms=duration_ms,
             )
             if isinstance(result, dict):

@@ -17,6 +17,7 @@ from app.api import (
 )
 from app.config import settings
 from app.observability import tracing
+from app.observability.setup import configure_tracing
 from app.security.rate_limit import check_rate_limit_async, rate_limit_key
 
 # Device WebSocket/REST 由独立服务 device_gateway.app 提供（见 docker-compose）。
@@ -57,3 +58,4 @@ app.include_router(audit.router)
 app.include_router(agent_profiles.router)
 app.include_router(workspaces.router)
 app.include_router(mcp.router)
+configure_tracing(app)

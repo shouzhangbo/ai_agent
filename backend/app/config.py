@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     artifact_max_bytes: int = 10 * 1024 * 1024
     otel_enabled: bool = False
     otel_service_name: str = "ai-agent-cloud"
+    otel_exporter_otlp_endpoint: str = ""
 
 
 settings = Settings()

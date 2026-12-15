@@ -5,8 +5,9 @@ from sqlalchemy import select
 from app.db import Base, SessionLocal, engine
 from app.models import Artifact, ToolInvocation
 from app.repositories import executions as exec_repo
+from app.repositories import mcp as mcp_repo
 from app.schemas import ExecutionCreateRequest
-from app.services import projections
+from app.services import mcp_client, projections
 from runtime.activities import core
 
 
@@ -78,6 +79,41 @@ def test_llm_activity_writes_step():
         assert [s.logical_step_id for s in steps] == ["root.llm.0"]
         assert steps[0].step_type == "llm"
         assert steps[0].status == "SUCCEEDED"
+
+
+def test_mcp_call_routes_to_registered_server(monkeypatch):
+    execution = make_execution("proj-route")
+    with SessionLocal() as db:
+        server = mcp_repo.create_server(
+            db, "t1", "srv", "http://registered/mcp"
+        )
+        mcp_repo.create_tool(
+            db, server.id, "echo", "srv.echo", fingerprint="f" * 64
+        )
+
+    captured = {}
+
+    async def fake_post(endpoint, payload, timeout=30):
+        captured["endpoint"] = endpoint
+        captured["tool"] = payload["params"]["name"]
+        return {"result": {"content": [{"type": "text", "text": "ok"}]}}
+
+    monkeypatch.setattr(mcp_client, "post_json", fake_post)
+    asyncio.run(
+        core.mcp_call(
+            {
+                "tenant_id": "t1",
+                "execution_id": execution.id,
+                "logical_step_id": "root.tool.route",
+                "tool": "echo",
+                "args": {"query": "hi"},
+            }
+        )
+    )
+    assert captured == {"endpoint": "http://registered/mcp", "tool": "echo"}
+    with SessionLocal() as db:
+        invocation = db.scalars(select(ToolInvocation)).first()
+        assert invocation.server_id == server.id
 
 
 def test_mcp_activity_writes_step_and_invocation():

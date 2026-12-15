@@ -438,14 +438,16 @@ async def resume(
         execution = repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
-    repo.set_status(db, principal.tenant_id, execution_id, "RUNNING")
-    audit.record(
-        db, principal.tenant_id, principal.principal_id, "execution.resume", "execution", execution_id
-    )
+    if execution.status in TERMINAL:
+        raise HTTPException(status_code=409, detail="execution already finished")
     try:
         await _signal(execution.workflow_id, "resume")
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
+    repo.set_status(db, principal.tenant_id, execution_id, "RUNNING")
+    audit.record(
+        db, principal.tenant_id, principal.principal_id, "execution.resume", "execution", execution_id
+    )
     return {"status": "RUNNING"}
 
 

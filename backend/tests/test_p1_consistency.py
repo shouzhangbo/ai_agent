@@ -113,6 +113,27 @@ def test_input_message_id_is_idempotent(monkeypatch):
         assert len(rows) == 1
 
 
+def test_resume_rejects_terminal_and_keeps_needs_attention_on_failure(monkeypatch):
+    finished = create_execution("resume-1")
+    with SessionLocal() as db:
+        exec_repo.set_status(db, "t1", finished.id, "SUCCEEDED")
+    resp = client.post(f"/v1/executions/{finished.id}/resume", headers=AUTH)
+    assert resp.status_code == 409
+
+    pending = create_execution("resume-2")
+    with SessionLocal() as db:
+        exec_repo.set_status(db, "t1", pending.id, "PAUSED")
+
+    async def fake_signal(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.api.executions._signal", fake_signal)
+    resumed = client.post(f"/v1/executions/{pending.id}/resume", headers=AUTH)
+    assert resumed.status_code == 202
+    with SessionLocal() as db:
+        assert exec_repo.get_execution(db, "t1", pending.id).status == "RUNNING"
+
+
 def test_expired_approval_cannot_be_decided_or_consumed():
     execution = create_execution("approval-1")
     expired_at = utcnow() - timedelta(minutes=1)

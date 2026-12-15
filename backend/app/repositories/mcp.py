@@ -88,6 +88,24 @@ def get_tool_with_server(
     ).first()
 
 
+def resolve_tool(db: Session, tenant_id: str, tool_name: str):
+    from sqlalchemy import or_
+
+    return db.execute(
+        select(McpTool, McpServer)
+        .join(McpServer, McpServer.id == McpTool.server_id)
+        .where(
+            McpServer.tenant_id == tenant_id,
+            McpTool.enabled.is_(True),
+            or_(
+                McpTool.tool_name == tool_name,
+                McpTool.namespaced_name == tool_name,
+            ),
+        )
+        .order_by(McpServer.created_at)
+    ).first()
+
+
 def list_tools(
     db: Session, tenant_id: str, server_id: str | None = None
 ) -> list[McpTool]:

@@ -116,7 +116,7 @@
 | # | 任务 | 状态 | 证据/备注 |
 |---|---|---|---|
 | P2-12 | Artifact 上传 + file/message step | ✅ | `POST /executions/{id}/artifacts`、`artifacts.upload_bytes`、`projections` 写 `file`/`message` step |
-| P2-13 | hzb_qoder TS Connector + 本地 UI | 🟡 | `integrations/connector-ts` 参考实现已支持工具表/epoch 透传/outbox 补传/cancel；跨仓接入与本地 UI 未做 |
+| P2-13 | hzb_qoder TS Connector + 本地 UI | 🟡 | hzb_qoder 已落地 `apps/mastra-server/src/connector/*`、`CloudConnectorPanel.tsx`、`docs/cloud-connector.md`；工具/路径/symlink/配置单测与 tsc/前端构建通过；真实双端 e2e 未跑 |
 | P2-14 | 真实栈 E2E/DR/压测/灰度 | ⛔ | Docker 镜像源与 Temporal test-server 下载仍阻塞 |
 
 ## 横切与阻塞

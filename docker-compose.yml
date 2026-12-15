@@ -117,6 +117,16 @@ services:
         condition: service_healthy
     command: python -m scheduler.main
 
+  reconciler:
+    build: ./backend
+    env_file: ./backend/.env
+    depends_on:
+      mysql:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+    command: python -m reconciler.main
+
   device-gateway:
     build: ./backend
     env_file: ./backend/.env

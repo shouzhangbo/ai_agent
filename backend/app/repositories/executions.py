@@ -223,6 +223,17 @@ def list_steps(db: Session, tenant_id: str, execution_id: str) -> list[Execution
     )
 
 
+def list_unsettled_executions(db: Session, limit: int = 200) -> list[Execution]:
+    return list(
+        db.scalars(
+            select(Execution)
+            .where(Execution.status.in_(("RUNNING", "RECOVERING")))
+            .order_by(Execution.updated_at)
+            .limit(limit)
+        )
+    )
+
+
 def list_events_after(
     db: Session, tenant_id: str, execution_id: str, after_seq: int, limit: int = 200
 ) -> list[Event]:

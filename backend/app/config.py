@@ -39,6 +39,8 @@ class Settings(BaseSettings):
 
     scan_interval_seconds: float = 30.0
     scheduler_interval_seconds: float = 30.0
+    reconciler_interval_seconds: float = 30.0
+    reconciler_batch_size: int = 200
     device_tool_timeout_seconds: float = 30.0
     device_gateway_url: str = "http://device-gateway:8100"
     internal_token: str = "dev-internal"

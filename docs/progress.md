@@ -1,7 +1,7 @@
 # 开发进度总表
 
 > 单一进度事实来源。**每完成一个任务都必须更新本表**（状态、证据、备注、更新时间）。
-> 最后更新：2026-12-14
+> 最后更新：2026-12-15
 
 ## 状态图例
 
@@ -90,15 +90,24 @@
 | A3 | 事件触发建任务 + 本地事件 + L3 | ✅ | 设备 `event` 入箱；L1/L2 门禁；L3 自动草稿发送；关键词相似跨源关联（`/commitments/{id}/related`） |
 | A4 | 防打扰评估 + 反馈闭环 | 🟡 | 反馈接口已通；评估闭环待做 |
 
+## P0 缺口补齐（2026-12-15）
+
+| # | 任务 | 状态 | 证据/备注 |
+|---|---|---|---|
+| P0-1 | 步骤/工具/产物投影写入 | ✅ | `services/projections.py`；`activities/core.py`（llm/tool/plan/evaluate/aggregate）、`activities/device.py` 写 `execution_steps`/`tool_invocations`/`artifacts`；`tests/test_projections.py` |
+| P0-2 | 真实 Planner / Evaluator / 失败策略 | ✅ | `services/planner.py`（LLM 计划 + DAG 校验 + fallback）、`llm.call_plan`、`services/evaluator.py`、`onFailure` 支持 `fail_fast/continue/retry/needs_approval`；`tests/test_planner.py`、`test_evaluator.py` |
+| P0-3 | Reconciler / Recovery / NEEDS_ATTENTION | ✅ | `services/reconciler.py`、`reconciler/main.py`（Temporal describe → 修正投影）、compose `reconciler` 服务；评估缺口/任务待审批进入 `NEEDS_ATTENTION` 并等待 resume；`tests/test_reconciler.py` |
+| P0-4 | Policy Engine / 风险审批 | ✅ | `services/policy.py`（allowlist/风险分级/读写）、`core.check_tool_policy`（按注册工具 `risk_level` 解析）、工作流工具调用前门禁；`tests/test_tool_policy.py` |
+
 ## 横切与阻塞
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 单元/仓储测试 | ✅ | 132 passed，SQLite |
+| 单元/仓储测试 | ✅ | 153 passed + 1 skipped，SQLite |
 | ASGI 集成测试 | ✅ | `tests/test_api_integration.py`（执行/助理/Skill/调度/Profile/Workspace/MCP/Webhook 输入） |
 | 真实分支测试 | ✅ | `test_llm_http`、`test_mcp_http`（fake AsyncClient）、`test_artifacts`（对象存储降级） |
 | Activity 层测试 | ✅ | `tests/test_activities.py`（状态/事件 seq/计划/任务状态/上下文装配） |
-| 本地 Workflow E2E（opt-in） | 🟡 | `tests/test_workflow_e2e.py`（`RUN_WORKFLOW_E2E=1`） | time-skipping 测试在当前环境挂起，待排查；默认跳过 |
+| 本地 Workflow E2E（opt-in） | 🟡 | `tests/test_workflow_e2e.py`（`RUN_WORKFLOW_E2E=1`） | 需下载 Temporal test-server 二进制，当前网络阻塞；默认跳过 |
 | 契约 API 补齐 | ✅ | `agent-profiles`(CRUD/PATCH)、`workspaces`(列表/详情)、`mcp-servers`(列表/详情)/`tools`/`tools/{name}/invoke`、设备列表/详情/工具/调用记录、执行列表(cursor 分页)/tasks/artifacts/events(SSE + after_seq)/审批/retry、artifact 下载/预览、webhook 执行输入、调度 runs/pause/resume/trigger/PATCH |
 | 确定性静态门禁 | ✅ | `backend/scripts/check_determinism.py`、`make check-determinism`、`tests/test_determinism.py` |
 | 真实栈验收 | ⛔ | Docker Hub 镜像全部 MISSING，需 mirror/VPN/私有源 |

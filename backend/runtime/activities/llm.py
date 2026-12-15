@@ -12,6 +12,11 @@ Decide the next action and reply with JSON ONLY, one of:
 Available tools: echo.
 If a tool result is provided, decide whether you are done."""
 
+PLAN_SYSTEM = """You are a planner inside a durable agent runtime.
+Break the user goal into a small DAG of tasks and reply with JSON ONLY:
+{"tasks":[{"key":"<unique>","title":"<short>","dependsOn":["<key>"],"onFailure":"fail_fast|continue|retry|needs_approval"}],"maxParallelTasks":<int>}
+Rules: at most 8 tasks; keys unique; dependsOn must reference existing keys; no cycles; use onFailure="continue" only for optional tasks."""
+
 
 def _extract_json(text: str) -> dict | None:
     text = (text or "").strip()
@@ -91,3 +96,31 @@ async def call_llm(req: dict[str, Any]) -> dict[str, Any]:
 
     text = data["choices"][0]["message"].get("content") or ""
     return parse_decision(text)
+
+
+async def call_plan(prompt: str, acceptance: list[str] | None = None) -> dict[str, Any]:
+    if not (settings.llm_base_url and settings.llm_api_key):
+        raise RuntimeError("llm not configured")
+    user = prompt
+    if acceptance:
+        user = user + "\nAcceptance criteria: " + json.dumps(acceptance, ensure_ascii=False)
+    async with httpx.AsyncClient(timeout=60) as client:
+        resp = await client.post(
+            f"{settings.llm_base_url.rstrip('/')}/chat/completions",
+            headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+            json={
+                "model": settings.llm_model,
+                "messages": [
+                    {"role": "system", "content": PLAN_SYSTEM},
+                    {"role": "user", "content": user},
+                ],
+                "temperature": 0,
+            },
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    text = data["choices"][0]["message"].get("content") or ""
+    plan = _extract_json(text)
+    if plan is None:
+        raise ValueError("planner returned no json object")
+    return plan

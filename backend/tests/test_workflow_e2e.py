@@ -56,6 +56,8 @@ def test_root_workflow_dag_end_to_end():
                     core.mcp_call,
                     core.create_approval,
                     core.consume_approval,
+                    core.check_tool_policy,
+                    core.evaluate,
                     core.aggregate,
                 ],
             )

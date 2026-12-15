@@ -50,6 +50,7 @@ class TaskWorkflow:
             {
                 "tenant_id": tenant_id,
                 "execution_id": execution_id,
+                "logical_step_id": f"task:{task_key}.llm",
                 "prompt": f"{prompt}\n子任务：{task_key}",
                 "step": 0,
                 "has_tool_result": False,
@@ -65,11 +66,45 @@ class TaskWorkflow:
         tool_result = None
         tool = resp.get("tool_call")
         if tool:
+            decision = await workflow.execute_activity(
+                core.check_tool_policy,
+                {
+                    "tenant_id": tenant_id,
+                    "execution_id": execution_id,
+                    "tool": tool.get("tool") or "unknown",
+                },
+                start_to_close_timeout=timedelta(seconds=30),
+            )
+            if decision.get("decision") != "allow":
+                result = {
+                    "task": task_key,
+                    "error": "POLICY_DENIED" if decision.get("decision") == "deny" else "APPROVAL_REQUIRED",
+                    "reason": decision.get("reason"),
+                }
+                await workflow.execute_activity(
+                    core.set_task_status,
+                    {
+                        "tenant_id": tenant_id,
+                        "execution_id": execution_id,
+                        "task_key": task_key,
+                        "status": "FAILED",
+                        "result": result,
+                    },
+                    start_to_close_timeout=timedelta(seconds=30),
+                )
+                await self._event(
+                    tenant_id,
+                    execution_id,
+                    "task_policy_blocked",
+                    {"task": task_key, **result},
+                )
+                return result
             tool_result = await workflow.execute_activity(
                 core.mcp_call,
                 {
                     "tenant_id": tenant_id,
                     "execution_id": execution_id,
+                    "logical_step_id": f"task:{task_key}.tool",
                     "tool": tool.get("tool"),
                     "args": tool.get("args"),
                 },

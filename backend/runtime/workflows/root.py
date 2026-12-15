@@ -16,6 +16,7 @@ DEVICE_TOOL_TIMEOUT_SECONDS = 40
 class RootWorkflow:
     def __init__(self) -> None:
         self._resumed = True
+        self._attention_resolved = False
         self._user_input = None
 
     @workflow.signal
@@ -25,10 +26,12 @@ class RootWorkflow:
     @workflow.signal
     def resume(self) -> None:
         self._resumed = True
+        self._attention_resolved = True
 
     @workflow.signal
     def user_input(self, value) -> None:
         self._user_input = value
+        self._attention_resolved = True
 
     async def _checkpoint(self) -> None:
         await workflow.wait_condition(lambda: self._resumed)
@@ -40,6 +43,63 @@ class RootWorkflow:
             start_to_close_timeout=timedelta(seconds=30),
         )
 
+    async def _authorize_tool(
+        self, tenant_id: str, execution_id: str, tool_name: str, risk: str | None = None
+    ) -> bool:
+        decision = await workflow.execute_activity(
+            core.check_tool_policy,
+            {
+                "tenant_id": tenant_id,
+                "execution_id": execution_id,
+                "tool": tool_name,
+                "risk": risk,
+            },
+            start_to_close_timeout=timedelta(seconds=30),
+        )
+        if decision.get("decision") == "deny":
+            await self._event(
+                tenant_id, execution_id, "tool_policy_denied", {"tool": tool_name, "reason": decision.get("reason")}
+            )
+            return False
+        if decision.get("decision") != "approval":
+            return True
+
+        approval = await workflow.execute_activity(
+            core.create_approval,
+            {
+                "tenant_id": tenant_id,
+                "execution_id": execution_id,
+                "question": f"允许执行工具 {tool_name}？",
+                "input_schema": {"type": "object"},
+            },
+            start_to_close_timeout=timedelta(seconds=30),
+        )
+        await self._event(
+            tenant_id,
+            execution_id,
+            "need_user_input",
+            {"approval_id": approval["approval_id"], "question": f"允许执行工具 {tool_name}？"},
+        )
+        self._user_input = None
+        await workflow.wait_condition(
+            lambda: self._user_input is not None, timeout=timedelta(days=7)
+        )
+        status = await workflow.execute_activity(
+            core.consume_approval,
+            {
+                "tenant_id": tenant_id,
+                "execution_id": execution_id,
+                "approval_id": approval["approval_id"],
+            },
+            start_to_close_timeout=timedelta(seconds=30),
+        )
+        if status.get("status") != "APPROVED":
+            await self._event(
+                tenant_id, execution_id, "tool_policy_denied", {"tool": tool_name, "reason": "approval_rejected"}
+            )
+            return False
+        return True
+
     async def _run_dag(
         self,
         tenant_id: str,
@@ -50,6 +110,8 @@ class RootWorkflow:
     ) -> dict:
         completed: dict[str, dict] = {}
         running: dict[str, object] = {}
+        retried: set[str] = set()
+        attention_retried: set[str] = set()
         definitions = {task["key"]: task for task in tasks if task.get("key")}
 
         while len(completed) < len(definitions):
@@ -61,6 +123,7 @@ class RootWorkflow:
                     "tenant_id": tenant_id,
                     "execution_id": execution_id,
                     "task_key": key,
+                    "task_def": definitions[key],
                     "prompt": inp.get("prompt", ""),
                 }
                 running[key] = asyncio.create_task(
@@ -76,20 +139,138 @@ class RootWorkflow:
                 list(running.values()), return_when=asyncio.FIRST_COMPLETED
             )
             for key, child in list(running.items()):
-                if child in done:
+                if child not in done:
+                    continue
+                del running[key]
+                try:
                     completed[key] = child.result()
-                    del running[key]
+                except Exception as exc:  # noqa: BLE001
+                    policy = definitions[key].get("onFailure") or "fail_fast"
+                    await self._event(
+                        tenant_id,
+                        execution_id,
+                        "task_failed",
+                        {"task": key, "policy": policy, "error": str(exc)},
+                    )
+                    if policy == "retry" and key not in retried:
+                        retried.add(key)
+                        await self._event(
+                            tenant_id, execution_id, "task_retry", {"task": key}
+                        )
+                        continue
+                    if policy == "needs_approval" and key not in attention_retried:
+                        attention_retried.add(key)
+                        await self._event(
+                            tenant_id,
+                            execution_id,
+                            "task_needs_approval",
+                            {"task": key, "error": str(exc)},
+                        )
+                        await workflow.execute_activity(
+                            core.set_status,
+                            {
+                                "tenant_id": tenant_id,
+                                "execution_id": execution_id,
+                                "status": "NEEDS_ATTENTION",
+                                "error": {
+                                    "code": "TASK_NEEDS_APPROVAL",
+                                    "task": key,
+                                    "message": str(exc),
+                                },
+                            },
+                            start_to_close_timeout=timedelta(seconds=30),
+                        )
+                        self._attention_resolved = False
+                        self._user_input = None
+                        await workflow.wait_condition(
+                            lambda: self._attention_resolved
+                            or self._user_input is not None,
+                            timeout=timedelta(days=7),
+                        )
+                        await workflow.execute_activity(
+                            core.set_status,
+                            {
+                                "tenant_id": tenant_id,
+                                "execution_id": execution_id,
+                                "status": "RUNNING",
+                            },
+                            start_to_close_timeout=timedelta(seconds=30),
+                        )
+                        await self._event(
+                            tenant_id,
+                            execution_id,
+                            "task_retry",
+                            {"task": key, "after": "approval"},
+                        )
+                        continue
+                    if policy == "continue":
+                        completed[key] = {"task": key, "error": str(exc)}
+                        continue
+                    await workflow.execute_activity(
+                        core.set_status,
+                        {
+                            "tenant_id": tenant_id,
+                            "execution_id": execution_id,
+                            "status": "FAILED",
+                            "error": {"code": "TASK_FAILED", "task": key, "message": str(exc)},
+                        },
+                        start_to_close_timeout=timedelta(seconds=30),
+                    )
+                    return {"status": "FAILED", "task": key, "error": str(exc)}
+
+        evaluation = await workflow.execute_activity(
+            core.evaluate,
+            {
+                "tenant_id": tenant_id,
+                "execution_id": execution_id,
+                "logical_step_id": "root.evaluate",
+                "results": completed,
+                "acceptance": (inp.get("input") or {}).get("acceptance"),
+            },
+            start_to_close_timeout=timedelta(seconds=30),
+        )
+        if not evaluation.get("ok"):
+            await self._event(
+                tenant_id, execution_id, "evaluation_gaps", evaluation
+            )
+            await workflow.execute_activity(
+                core.set_status,
+                {
+                    "tenant_id": tenant_id,
+                    "execution_id": execution_id,
+                    "status": "NEEDS_ATTENTION",
+                    "error": {"code": "EVALUATION_GAPS", "gaps": evaluation.get("gaps")},
+                },
+                start_to_close_timeout=timedelta(seconds=30),
+            )
+            await self._event(
+                tenant_id,
+                execution_id,
+                "need_user_input",
+                {"reason": "evaluation_gaps", "gaps": evaluation.get("gaps")},
+            )
+            self._attention_resolved = False
+            self._user_input = None
+            await workflow.wait_condition(
+                lambda: self._attention_resolved or self._user_input is not None,
+                timeout=timedelta(days=7),
+            )
+            await self._event(
+                tenant_id, execution_id, "attention_resolved", {"resumed": True}
+            )
 
         result = await workflow.execute_activity(
             core.aggregate,
             {
                 "tenant_id": tenant_id,
                 "execution_id": execution_id,
+                "logical_step_id": "root.aggregate",
                 "prompt": inp.get("prompt"),
                 "results": completed,
             },
             start_to_close_timeout=timedelta(minutes=2),
         )
+        result["evaluation"] = evaluation
         await self._event(tenant_id, execution_id, "agent_done", {"result": result})
         await workflow.execute_activity(
             core.set_status,
@@ -118,13 +299,17 @@ class RootWorkflow:
         await self._checkpoint()
         await self._event(tenant_id, execution_id, "phase_update", {"phase": "understanding"})
         await workflow.execute_activity(
-            core.understand, inp, start_to_close_timeout=timedelta(minutes=2)
+            core.understand,
+            {**inp, "logical_step_id": "root.understand"},
+            start_to_close_timeout=timedelta(minutes=2),
         )
 
         await self._checkpoint()
         await self._event(tenant_id, execution_id, "plan_start", {})
         plan = await workflow.execute_activity(
-            core.plan, inp, start_to_close_timeout=timedelta(minutes=2)
+            core.plan,
+            {**inp, "logical_step_id": "root.plan"},
+            start_to_close_timeout=timedelta(minutes=2),
         )
         await self._event(tenant_id, execution_id, "plan_end", {"plan": plan})
         await workflow.execute_activity(
@@ -208,6 +393,7 @@ class RootWorkflow:
                 {
                     "tenant_id": tenant_id,
                     "execution_id": execution_id,
+                    "logical_step_id": f"root.llm.{step}",
                     "prompt": prompt,
                     "step": step,
                     "has_tool_result": has_tool_result,
@@ -231,9 +417,17 @@ class RootWorkflow:
 
             tool = resp.get("tool_call")
             if tool:
+                tool_name = tool.get("tool")
                 await self._event(
-                    tenant_id, execution_id, "tool_call_start", {"tool": tool.get("tool")}
+                    tenant_id, execution_id, "tool_call_start", {"tool": tool_name}
                 )
+                allowed = await self._authorize_tool(
+                    tenant_id, execution_id, tool_name or "unknown"
+                )
+                if not allowed:
+                    tool_result = {"error": "POLICY_DENIED", "tool": tool_name}
+                    has_tool_result = True
+                    continue
                 device_id = inp.get("device_id")
                 if device_id:
                     tool_result = await workflow.execute_activity(
@@ -241,8 +435,9 @@ class RootWorkflow:
                         {
                             "tenant_id": tenant_id,
                             "execution_id": execution_id,
+                            "logical_step_id": f"root.tool.{step}",
                             "device_id": device_id,
-                            "tool": tool.get("tool"),
+                            "tool": tool_name,
                             "args": tool.get("args"),
                         },
                         start_to_close_timeout=timedelta(
@@ -255,14 +450,15 @@ class RootWorkflow:
                         {
                             "tenant_id": tenant_id,
                             "execution_id": execution_id,
-                            "tool": tool.get("tool"),
+                            "logical_step_id": f"root.tool.{step}",
+                            "tool": tool_name,
                             "args": tool.get("args"),
                         },
                         start_to_close_timeout=timedelta(seconds=60),
                     )
                 has_tool_result = True
                 await self._event(
-                    tenant_id, execution_id, "tool_call_end", {"tool": tool.get("tool")}
+                    tenant_id, execution_id, "tool_call_end", {"tool": tool_name}
                 )
 
             if resp.get("done"):
@@ -270,7 +466,13 @@ class RootWorkflow:
 
         result = await workflow.execute_activity(
             core.aggregate,
-            {"tenant_id": tenant_id, "execution_id": execution_id, "prompt": prompt, "tool_result": tool_result},
+            {
+                "tenant_id": tenant_id,
+                "execution_id": execution_id,
+                "logical_step_id": "root.aggregate",
+                "prompt": prompt,
+                "tool_result": tool_result,
+            },
             start_to_close_timeout=timedelta(minutes=2),
         )
         await self._event(tenant_id, execution_id, "agent_done", {"result": result})

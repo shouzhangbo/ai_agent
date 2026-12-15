@@ -92,6 +92,13 @@
 3. 所有子任务最终 CANCELLED 或 SUCCEEDED。
 4. 不产生新的工具调用。
 
+### T-7 版本隔离与滚动升级
+
+1. 用 v1 创建一个长运行执行并完成前两个 step。
+2. 部署 v2 Worker（注册 `*-v2` 队列），确认 v1 执行不被 v2 恢复或继续执行。
+3. 新执行落到 v2 队列。
+4. v1 队列归零后摘除 v1 注册，确认无 pending/running 遗留。
+
 ## 4. 调度测试
 
 - cron 时区正确。
@@ -130,6 +137,9 @@
 - 大输出转存对象存储。
 - 高风险工具审批。
 - endpoint SSRF 防护。
+- 工具 description/annotation 变化时自动禁用并进入审核，不静默生效。
+- Skill 加载 step 固化 `(skill_id, version, content_hash)`，重放不读取最新版本；未授权 skill 不出现在目录中。
+- Plugin 安装校验签名与 `requires` 声明，越权声明或 hook 绕过策略均被拒绝并写审计。
 
 ## 8. 安全测试
 

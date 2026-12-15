@@ -71,6 +71,14 @@
 - 文件、图片、报告等产物写入租户隔离的对象存储或工作区。
 - 产物访问必须校验执行和工作区所有权。
 
+### FR-9 能力包（Skill 与 Plugin）
+
+- 支持 Skill：版本化指令包（指令、资源、声明的依赖工具、参数 schema），按 Agent profile 授权，发布后不可变。
+- Skill 加载必须封装为 durable step，内容 hash 在 execution 内固化；恢复重放时不读取最新版本。
+- 支持 Plugin：打包 skills、MCP server、CLI 与 hooks 的分发单元，带 manifest、签名与 `requires` 权限声明，按租户安装、启用、升级与卸载。
+- Plugin 的 hooks 与 Skill 的依赖声明都不能绕过 Policy Engine、审计和幂等账本。
+- 统一能力目录覆盖 mcp / builtin / skill / plugin 四种来源，目录不是授权来源，调用时仍逐次鉴权。
+
 ## 3. 非功能需求
 
 | 类别 | 目标 |

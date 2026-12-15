@@ -183,13 +183,13 @@ task:{tenant_id}:{execution_id}:{task_id}
 - provider request ID
 - expires_at
 
-流程：
+流程分三段，外部调用期间不持有数据库事务或连接，避免长事务占用连接池和行锁：
 
-1. step 开启事务，查询 stable key。
-2. 已成功则直接返回记录结果。
-3. 未记录则执行外部调用。
-4. 在事务中保存结果和完成状态。
-5. 若崩溃发生在“外部成功、结果未入库”，只能按提供方能力做去重查询；无法查询时标记为结果未知，避免盲目重复。
+1. **占位（短事务）**：按 stable key 查询；已成功直接返回记录结果；不存在则插入 `pending` 行并提交。
+2. **执行（无事务）**：执行外部调用，独立超时；期间不持有数据库连接，也不开事务。
+3. **落库（短事务）**：保存结果、`provider_request_id` 和 `succeeded/failed` 状态并提交。
+
+若崩溃发生在"外部成功、结果未入库"，占位行仍是 `pending`：按提供方能力做去重查询；无法查询时标记为 `unknown` 并进入 `NEEDS_ATTENTION`，避免盲目重试。
 
 ### 5.4 外部副作用等级
 
@@ -213,6 +213,8 @@ Workflow -> 校验输入并继续
 ```
 
 超时使用 `DBOS.sleep()` 或 durable timeout，不用 `asyncio.sleep()` 跨夜等待。
+
+> 注意：DBOS 中的等待默认持有线程与队列容量；未启用 suspend（属 Enterprise Extensions）时，长时间 HITL 等待必须计入队列容量规划，或改用"取消工作流 + 输入到达后 `resume_workflow()`"的暂停模式。不要把"不占 Worker"当作默认假设。
 
 ## 7. 定时执行
 
@@ -241,11 +243,14 @@ Workflow -> 校验输入并继续
 
 队列并发是全局 Worker 容量，不是租户配额。租户配额在 app schema 中通过计数和原子占用实现。
 
+队列名带版本后缀（如 `agent-root-v1`、`agent-task-v1`），同一 application 下不同版本的执行只由对应版本的 Worker 消费与恢复；同一时刻一个 Worker 只注册自己版本的队列。具体隔离与排空方式见 [部署与运维](deployment.md#7-滚动升级) 和 [ADR-0007](adr/0007-dbos-topology-and-conductor.md)。DBOS 3.7.0 实现注意：队列用 `DBOS.register_queue(...)` 注册，且必须在 `DBOS.launch()` 之后调用。
+
 ## 9. 版本与兼容
 
 - 每个 execution 固定 `workflow_version` 和 `application_version`。
 - 已开始执行默认使用原版本代码，直至完成。
 - 修改 step 输入/输出时递增版本，不原地改变旧历史。
+- Prompt 文本、tool schema 摘要、skill 版本随 execution 固化保存；恢复重放只读固化值，不重新读取当前配置或最新版本。
 - DBOS fork 可用于从指定历史步骤创建新执行，但属于高级运维功能，不暴露为普通“重试”。
 - 升级流程见 [部署与运维](deployment.md#7-滚动升级)。
 

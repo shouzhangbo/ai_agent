@@ -277,13 +277,27 @@ endpoint 必须通过 SSRF 策略校验，禁止访问元数据服务和未授�
 
 仅 `operator` 角色可用，强制审计和幂等键。
 
+### 6.4 能力、Skill 与 Plugin 管理
+
+统一能力目录以 `GET /v1/capabilities?source=mcp|builtin|skill|plugin` 查询；`GET /v1/tools` 保留为 `source in (mcp,builtin)` 的别名。
+
+- `POST /v1/skills`、`GET /v1/skills/{id}`、`POST /v1/skills/{id}/versions`、`POST /v1/skills/{id}/versions/{version}/publish`
+- `PATCH /v1/agent-profiles/{id}/capabilities`：按 profile 授予或拒绝能力（精确 ID 或 pattern）
+- `POST /v1/plugins`（登记 manifest）、`POST /v1/plugins/{id}/versions`、`POST /v1/plugins/{id}/install`
+- `POST /v1/plugins/installations/{id}/enable`、`POST /v1/plugins/installations/{id}/disable`
+
+权限与约束：skill/plugin 的登记与发布需 `admin`；install/upgrade 校验签名与 `requires` 声明并写审计；外部 provider 声明的权限需二次审批。已发布版本不可变，执行只引用固化版本。
+
 ## 7. Workspaces 与 Artifacts
 
 - `POST /v1/workspaces`
 - `GET /v1/workspaces/{id}`
+- `POST /v1/artifacts`：上传附件。`multipart/form-data` 或先创建 `pending` 记录再返回预签名 PUT；完成后服务端校验大小、类型与 sha256，状态置 `ready`
 - `GET /v1/executions/{id}/artifacts`
 - `GET /v1/artifacts/{id}/download`
 - `GET /v1/artifacts/{id}/preview`
+
+`POST /v1/executions` 的 `artifact_id` 只能引用 `status=ready` 且属于同一租户工作区的产物，`pending/failed` 一律 422。
 
 下载接口不接收任意路径，只接受 artifact ID，并在服务端重新校验 tenant/execution/workspace 所有权。
 

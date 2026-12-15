@@ -1,0 +1,8 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+.workbuddy/
+spike/**/.spike_runs/
+spike/**/*.db
+spike/**/*.db-*

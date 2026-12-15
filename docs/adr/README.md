@@ -10,6 +10,8 @@
 | [0004](0004-event-stream-and-replay.md) | 事件使用 Postgres outbox + Redis Streams | Accepted |
 | [0005](0005-multi-agent-child-workflows.md) | 多 Agent 使用持久化子工作流和 DAG | Accepted |
 | [0006](0006-modular-monolith-single-region.md) | 首期采用单区域模块化单体 | Accepted |
+| [0007](0007-dbos-topology-and-conductor.md) | DBOS 部署拓扑、Conductor 取舍与版本化队列 | Accepted（M0 spike 已验证） |
+| [0008](0008-capability-four-layers.md) | 能力模型采用 Tool / MCP / Skill / Plugin 四层 | Accepted |
 
 ## 状态定义
 

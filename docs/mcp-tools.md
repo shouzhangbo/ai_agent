@@ -26,6 +26,13 @@ builtin:sandbox:command
 builtin:browser:screenshot
 ```
 
+Skill 与 Plugin 使用独立命名空间，同样注册进统一 `capabilities` 目录（见 [ADR-0008](adr/0008-capability-four-layers.md)）：
+
+```text
+skill:{skill_slug}:{declared_tool}
+plugin:{plugin_slug}:{capability}
+```
+
 ## 3. 组件
 
 ```mermaid
@@ -67,11 +74,27 @@ flowchart LR
 - TTL 默认 5 分钟，可手动刷新。
 - Server 能力变化通过版本号使旧缓存失效。
 
+### Worker 与 Gateway 的调用协议
+
+Gateway 是独立进程，持有连接池、凭证和 Policy 执行；工具调用由 Worker 的 `mcp_step` 发起，两者通过内部 RPC 通信（gRPC 或内网 HTTP + mTLS，不暴露到 edge 网络）：
+
+| 接口 | 作用 |
+|---|---|
+| `POST /internal/v1/invocations` | 入参 `invocation_id`、`tool_call_id`、`namespaced_name`、`arguments`、`tenant_id`、`execution_id`、`trace_context`；返回统一结果。`invocation_id` 即幂等键 |
+| `GET /internal/v1/catalog` | 按 `agent_profile_id` 返回授权能力子集与 `content_hash` |
+| `POST /internal/v1/resources/read` | 读取 resource，返回对象存储引用 |
+
+约束：Policy Engine 只在 Gateway 侧做一次完整判定，API 侧仅做入口校验；`tool_invocations` 与审计由 Gateway 写入，Worker 不重复写；Worker 不缓存连接对象。
+
+### 工具描述变更（防投毒）
+
+`list_tools()` 的 `content_hash`（schema + description + annotations）与上次目录不一致时，该工具自动 `enabled=false` 并生成审核待办；人工确认后才恢复可用。避免 server 静默改写描述向模型注入指令。
+
 ## 4. 工具发现
 
 1. 注册 server。
 2. Gateway 建立连接并调用 `list_tools()`。
-3. 校验 server identity、tool schema 和 annotations。
+3. 校验 server identity、tool schema 和 annotations，并比对 `content_hash`（变化时按"工具描述变更"处理）。
 4. 持久化 `mcp_tools` 目录。
 5. 按 Agent profile 生成可用工具子集。
 6. Planner/Agent 只看到被授权的工具。

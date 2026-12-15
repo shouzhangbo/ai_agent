@@ -8,6 +8,8 @@
 - **部署形态**：模块化单体，API、Worker、Scheduler 分进程部署；首期使用 Docker Compose，不引入 Kubernetes 和微服务拆分。
 - **状态真相**：PostgreSQL。Redis Streams 只做实时事件分发和背压加速，丢失后可从 Postgres 重放。
 - **工具模型**：MCP Server 是主要工具来源；文件、Shell、浏览器等高风险能力通过受控适配器暴露。
+- **能力模型**：Tool（MCP / 内置）、Skill（版本化指令包）、Plugin（分发与安装单元）四层，统一注册进能力目录，由 Policy Engine 逐次判定（[ADR-0008](docs/adr/0008-capability-four-layers.md)）。
+- **运行时拓扑**：首期 DBOS 单 executor（Worker 与 Scheduler 合并为进程内角色，吞吐靠进程内并发）；Worker 多副本需先接入 Conductor（[ADR-0007](docs/adr/0007-dbos-topology-and-conductor.md)）。
 - **多 Agent**：DAG 节点映射为独立子工作流，父工作流负责依赖、并发上限、汇总和取消传播。
 - **恢复粒度**：以持久化 step 为边界。已完成的 LLM 调用、工具调用、文件写入和子任务不会因服务重启而重跑。
 - **外部副作用**：框架保证恢复，应用通过幂等键、去重账本和提供方请求 ID 保证业务侧尽量只执行一次。
@@ -67,6 +69,8 @@ API 只负责鉴权、参数校验、提交执行和查询；任何长时间运�
 - FastAPI + SQLAlchemy + Alembic
 
 实施时应锁定经过验证的次版本，并在升级前执行兼容性和崩溃恢复测试。
+
+M0 spike 已在 DBOS 3.7.0 上验证单 executor kill -9 恢复、版本化队列 v1→v2 与等待占用队列容量，记录见 [`spike/m0_dbos/RESULTS.md`](spike/m0_dbos/RESULTS.md)。
 
 ## 使用方式
 

@@ -26,8 +26,8 @@ API、Worker、Scheduler 必须是可以独立重启的进程。MCP Gateway 和 
 |---|---:|---|---|
 | agent-api | 2 | 否 | REST/SSE，无状态 |
 | agent-dispatcher | 1–N | 否 | workflow dispatch 补投、pause controller、reconciler |
-| agent-worker | 1–N | 否 | DBOS consumer，可水平扩展 |
-| agent-scheduler | 1（leader） | 否 | DBOS schedule 协调 |
+| agent-worker | 1（多副本需 Conductor） | 否 | DBOS executor，兼 Scheduler 角色；进程内并发扩吞吐 |
+| agent-scheduler | 首期并入 agent-worker | 否 | 进程内调度角色（ADR-0007）；接入 Conductor 后再独立 |
 | agent-mcp-gateway | 1–N | 否 | 连接池可重建 |
 | agent-event-relay | 1–N | 否 | outbox SKIP LOCKED |
 | postgres | 1 + standby | 是 | 业务与 DBOS system DB |
@@ -35,6 +35,8 @@ API、Worker、Scheduler 必须是可以独立重启的进程。MCP Gateway 和 
 | minio | 1–N | 是 | 对象存储 |
 
 Scheduler 的 leader 选举可复用 DBOS 队列和唯一调度 ID，不自行实现分布式锁。
+
+> **拓扑约束**（见 [ADR-0007](adr/0007-dbos-topology-and-conductor.md)）：DBOS 官方要求多进程部署接入 Conductor 才能保证工作流恢复正确，自托管 Conductor 免费许可每个应用仅允许 1 个 executor。因此首期把 `agent-worker` 与 `agent-scheduler` 合设在同一个 executor 进程内（Scheduler 为进程内角色），`agent-api`、`agent-dispatcher` 使用 `DBOSClient` 控制接口，不构成 executor。需要 Worker 多副本时，必须先把 Conductor 接入作为前置条件。
 
 ## 3. Docker Compose 关键配置
 
@@ -123,16 +125,34 @@ Worker 内存主要消耗在上下文、工具输出和 MCP 连接。必须先�
 
 ## 7. 滚动升级
 
+### 7.1 版本隔离：版本化队列 + 版本化 Worker 池
+
+DBOS 的 application name 唯一标识它在 system DB 中的应用数据，无法用"两个 app name"跑两个版本。同一 app 下用版本化队列隔离：
+
+- 队列名带版本后缀：`agent-root-v{ver}`、`agent-task-v{ver}`、`tool-heavy-v{ver}`。
+- Worker 启动时只注册自身 `application_version` 对应的队列，且只恢复这些队列里的工作流。
+- Submission Dispatcher 按 `execution.workflow_version` 写入对应队列，旧执行只会落回旧队列。
+- DBOS 配置中的 `application_version` 与队列后缀保持一致。
+
+### 7.2 升级步骤
+
 1. 备份数据库。
 2. 执行向后兼容的 app migration。
 3. 部署新 API。
-4. 部署新 Worker，使用旧 `application_version` 保持运行中工作流兼容。
-5. 观察恢复和错误率。
+4. 部署新版本 Worker（新 `application_version`，注册 `*-v{N+1}` 队列），旧版本 Worker 保持在线。
+5. 观察新版本恢复与错误率。
 6. 部署 Scheduler、MCP Gateway、Relay。
-7. 新执行使用新 `workflow_version`。
-8. 等待旧执行结束后再移除旧代码。
+7. 新执行按新 `workflow_version` 投递到新队列。
+8. 旧队列 `PENDING`/`RUNNING` 归零后，摘除旧版本 Worker 的队列注册并下线。
+9. 旧版本执行全部终态后，才能从代码库移除旧版本 workflow 代码。
 
-不能原地修改已开始工作流的 step 语义。破坏性变更必须等待旧版本执行排空，或提供显式 fork/迁移工具。
+排空是下线旧版本的硬性前置条件（[M0 spike](../spike/m0_dbos/RESULTS.md) 验证）：新版本 Worker 不消费也不恢复旧版本队列里的执行。若旧版本 Worker 在排空前崩溃，旧执行会停在 `PENDING` 且不会被新版本接管，必须用旧版本镜像重新拉起完成恢复。因此旧版本镜像要保留到旧队列归零，并对"队列存在未完成执行但无对应版本 executor 在线"配置告警。
+
+不能原地修改已开始工作流的 step 语义。破坏性变更必须等待旧版本排空，或提供显式 fork/迁移工具。
+
+### 7.3 多副本前置条件
+
+见 [ADR-0007](adr/0007-dbos-topology-and-conductor.md)。首期 Worker 为单 executor（进程内并发提吞吐）；要运行 Worker 多副本，须先接入 Conductor（SaaS 或自托管付费许可），否则会出现多个 executor 竞争恢复同一工作流。
 
 ## 8. 停止与恢复
 
@@ -169,7 +189,7 @@ DBOS 自动恢复，不需要人工重跑。
 ## 10. 扩缩容
 
 - API 和 Relay 可优先水平扩展。
-- Worker 根据 queue lag、运行执行数和资源使用率扩展。
+- Worker 扩容以接入 Conductor 为前提（[ADR-0007](adr/0007-dbos-topology-and-conductor.md)）；首期先在单 executor 内调整 `worker_concurrency` 与队列划分。
 - MCP Gateway 根据连接池和 server 并发扩展。
 - Postgres 优先垂直扩展和读优化；不要过早分库。
 - 当单区域自托管达到瓶颈时，再评估托管 Postgres、Kubernetes 或 Temporal 迁移。

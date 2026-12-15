@@ -51,8 +51,8 @@ stateDiagram-v2
 | QUEUED | 已进入持久化队列 | 否 |
 | RUNNING | 正在执行或可立即恢复 | 是，等待 durable message 时可能不占执行线程 |
 | RECOVERING | Worker 重启后正在根据 DBOS 历史恢复 | 是 |
-| WAITING_USER | 等待人工输入或审批 | 否 |
-| WAITING_TIMER | 等待 durable timer | 否 |
+| WAITING_USER | 等待人工输入或审批 | 默认占用线程与队列容量；suspend 或取消后 wait+resume 模式才释放 |
+| WAITING_TIMER | 等待 durable timer | 默认占用线程与队列容量；suspend 后释放 |
 | PAUSING | 暂停请求已记录 | 当前 step 可能仍占用 |
 | PAUSED | 在安全边界停止 | 否 |
 | CANCELLING | 正在传播取消 | 部分子任务可能仍运行 |

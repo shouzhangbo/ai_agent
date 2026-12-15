@@ -31,11 +31,11 @@
 - 从 Postgres 系统库恢复未完成工作流。
 - 执行 Planner、LLM 调用编排、工具循环、HITL 和结果汇总。
 - 每个副作用必须位于 step 内。
-- 支持多副本；同一工作流在某一时刻只由一个 Worker 执行。
+- 支持多副本，但受 DBOS 拓扑约束：多进程恢复需接入 Conductor，首期为单 executor，扩容见 [ADR-0007](adr/0007-dbos-topology-and-conductor.md)；同一工作流在某一时刻只由一个 Worker 执行。
 
 ### 2.3 Scheduler
 
-- 独立 DBOS 进程或 Worker 中的调度角色。
+- 首期是 Durable Worker 进程内的调度角色；独立 DBOS 进程需先接入 Conductor，见 [ADR-0007](adr/0007-dbos-topology-and-conductor.md)。
 - 将应用 schedule 同步为 DBOS schedule。
 - cron 触发包装工作流，按 occurrence 幂等创建执行。
 - 支持暂停、恢复、手动触发和补跑。

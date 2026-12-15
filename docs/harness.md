@@ -49,6 +49,8 @@ Harness 的目标是保证：
 
 Harness 位于 API 和 AgentRuntime 之间，是控制面与执行面之间的桥梁。
 
+> 分层说明：上图表达的是职责分层，不是单向调用栈。Policy、Budget、Audit、Events 同时被 AgentRuntime 的 step 反向调用（工具调用前鉴权、LLM 调用后计费、写事件）。实现上这些组件以库的形式被 runtime 依赖，依赖方向在 CI 中约束：`runtime → harness` 只允许调用控制与查询接口，不允许反向 import runtime 推理内部逻辑。
+
 ## 3. Harness 的职责边界
 
 ### Harness 负责
@@ -354,7 +356,7 @@ Reconciler 以 DBOS 历史为权威，修复 app 投影，不反向修改 DBOS�
 | `agent-api` | Policy 校验、配额检查、审计入口 |
 | `agent-dispatcher` | Dispatch、Pause Controller、Reconciler |
 | `agent-worker` | Recovery、Step 执行、事件写入 |
-| `agent-scheduler` | Schedule Service、Occurrence 管理 |
+| `agent-scheduler` | Schedule Service、Occurrence 管理；首期作为 Worker 进程内角色同 executor 运行，见 [ADR-0007](adr/0007-dbos-topology-and-conductor.md) |
 | `agent-event-relay` | Outbox Relay |
 | `agent-mcp-gateway` | Tool Policy 执行、MCP 审计 |
 

@@ -156,6 +156,7 @@
 | 项 | 状态 | 说明 |
 |---|---|---|
 | MCP / Skill / Plugin 跨端对齐方案 | ✅ 方案 | `docs/capability-alignment.md`：统一能力模型、执行面打通、资产同步 v1.1、插件策略、安全补齐、P0–P3 分期与验收；尚未进入开发 |
+| Agent SDK 技术选型与协议设计 | ✅ 方案 | `docs/rfc/19-agent-sdk.md`：首版 TS + Python 薄封装 + 语言无关协议（JSONL over stdio / HTTP+SSE），含架构、消息类型、权限/Hooks、恢复、P0–P2 分期与测试点；尚未进入开发 |
 
 ## 下一步（按优先级）
 

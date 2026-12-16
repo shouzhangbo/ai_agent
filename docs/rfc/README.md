@@ -26,6 +26,7 @@
 | [16](16-local-tools.md) | 本地工具执行器 | 本地 |
 | [17](17-local-ui.md) | 本地面板/审批/通知 | 本地 |
 | [18](18-contracts.md) | 契约与联合开发 | 共享 |
+| [19](19-agent-sdk.md) | Agent SDK 技术选型与协议设计 | 对外 SDK |
 
 ## 约定
 

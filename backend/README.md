@@ -2,6 +2,10 @@
 
 ## 快速开始
 
+不使用 Docker 的本地运行方式（Python venv + SQLite + 本机 Temporal + LLM 配置）见 [无 Docker 本地开发与测试指南](../docs/local-dev-no-docker.md)。
+
+### Docker Compose
+
 ```bash
 cp backend/.env.example backend/.env
 make up

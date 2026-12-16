@@ -33,6 +33,7 @@
 | [安全设计](docs/security.md) | 租户隔离、沙箱、密钥、提示注入和审计 |
 | [可观测性](docs/observability.md) | 日志、指标、追踪、告警和运行手册 |
 | [部署与运维](docs/deployment.md) | Docker Compose、备份、扩缩容和升级 |
+| [无 Docker 本地开发](docs/local-dev-no-docker.md) | Python venv + SQLite + 本机 Temporal dev server 与 LLM 配置 |
 | [发布与灰度](docs/release.md) | 灰度批次、开关、门禁与回滚 |
 | [测试与验收](docs/testing.md) | 崩溃注入、恢复、调度、MCP 和安全测试 |
 | [旧项目迁移](docs/migration-from-ai-web-agent.md) | 可复用资产、迁移顺序和不可直接复用部分 |

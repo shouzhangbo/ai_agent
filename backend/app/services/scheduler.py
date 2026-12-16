@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from croniter import croniter
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import utcnow
 from app.repositories import executions as exec_repo
 from app.repositories import schedules as schedule_repo
@@ -106,40 +107,56 @@ def backfill_schedule(
     return result
 
 
+def _trigger_occurrence(
+    db: Session, schedule, scheduled_for: datetime
+) -> str:
+    occurrence_key = scheduled_for.isoformat()
+    run = schedule_repo.claim_occurrence(
+        db, schedule.tenant_id, schedule.id, scheduled_for, occurrence_key
+    )
+    if run is None:
+        return "skipped"
+    try:
+        template = schedule.input_template_json or {}
+        prompt = template.get("prompt") or f"scheduled task: {schedule.name}"
+        execution = exec_repo.create_execution(
+            db,
+            schedule.tenant_id,
+            "scheduler",
+            ExecutionCreateRequest(
+                prompt=str(prompt),
+                workspace_id=schedule.workspace_id,
+                agent_profile_id=schedule.agent_profile_id,
+            ),
+            idempotency_key=f"schedule:{schedule.id}:{occurrence_key}",
+        )
+        schedule_repo.mark_run(db, run, "EXECUTION_CREATED", execution.id)
+        return "triggered"
+    except Exception:  # noqa: BLE001
+        schedule_repo.mark_run(db, run, "FAILED")
+        return "failed"
+
+
 def run_due_schedules(db: Session, now: datetime | None = None) -> dict[str, int]:
     now = now or utcnow()
     result = {"triggered": 0, "skipped": 0, "failed": 0}
+    max_catchup = max(1, int(settings.scheduler_max_catchup_occurrences))
     for schedule in schedule_repo.due_schedules(db, now):
-        scheduled_for = schedule.next_run_at or now
-        occurrence_key = scheduled_for.isoformat()
-        run = schedule_repo.claim_occurrence(
-            db, schedule.tenant_id, schedule.id, scheduled_for, occurrence_key
-        )
-        if run is None:
-            result["skipped"] += 1
-            continue
-        try:
-            template = schedule.input_template_json or {}
-            prompt = template.get("prompt") or f"scheduled task: {schedule.name}"
-            execution = exec_repo.create_execution(
-                db,
-                schedule.tenant_id,
-                "scheduler",
-                ExecutionCreateRequest(
-                    prompt=str(prompt),
-                    workspace_id=schedule.workspace_id,
-                    agent_profile_id=schedule.agent_profile_id,
-                ),
-                idempotency_key=f"schedule:{schedule.id}:{occurrence_key}",
-            )
-            schedule_repo.mark_run(db, run, "EXECUTION_CREATED", execution.id)
-            schedule_repo.set_next_run(
-                db,
-                schedule,
-                next_run(schedule.cron, max(scheduled_for, now), schedule.timezone),
-            )
-            result["triggered"] += 1
-        except Exception:  # noqa: BLE001
-            schedule_repo.mark_run(db, run, "FAILED")
-            result["failed"] += 1
+        cursor = schedule.next_run_at or now
+        attempted = 0
+        while attempted < max_catchup and (
+            cursor < now or (attempted == 0 and cursor <= now)
+        ):
+            outcome = _trigger_occurrence(db, schedule, cursor)
+            result[outcome] += 1
+            attempted += 1
+            following = next_run(schedule.cron, cursor, schedule.timezone)
+            if following <= cursor:
+                break
+            cursor = following
+        if cursor > now or (attempted >= max_catchup and cursor <= now):
+            next_at = cursor
+        else:
+            next_at = next_run(schedule.cron, max(cursor, now), schedule.timezone)
+        schedule_repo.set_next_run(db, schedule, next_at)
     return result

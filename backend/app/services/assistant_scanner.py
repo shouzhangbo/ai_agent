@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models import AssistantCommitment, AssistantReminder, utcnow
 from app.repositories import assistant as assistant_repo
-from app.services import assistant_policy, notifier
+from app.services import assistant_policy, notification_channels, notifier
 
 Sender = Callable[[str], Awaitable[str]]
 
@@ -30,7 +30,6 @@ async def scan_once(
 ) -> dict[str, int]:
     """Deliver due reminders, honoring quiet hours and the daily cap."""
     now = now or utcnow()
-    send = send or notifier.send_text
     result = {"sent": 0, "skipped": 0, "deferred": 0, "failed": 0}
 
     reminders = list(
@@ -71,7 +70,28 @@ async def scan_once(
             result["deferred"] += 1
             continue
 
-        outcome = await send(format_reminder(commitment, reminder.schedule or ""))
+        text = format_reminder(commitment, reminder.schedule or "")
+        if send is not None:
+            outcome = await send(text)
+        else:
+            dispatch = await notification_channels.dispatch_notification(
+                db,
+                reminder.tenant_id,
+                text,
+                title="待办提醒",
+                source_kind="reminder",
+                source_id=reminder.id,
+                dedupe_key=f"reminder:{reminder.id}",
+                channels=(
+                    prefs.channels_json
+                    if prefs is not None and prefs.channels_json is not None
+                    else None
+                ),
+                channel_config=(
+                    prefs.channel_config_json if prefs is not None else None
+                ),
+            )
+            outcome = dispatch["status"]
         reminder.attempts = (reminder.attempts or 0) + 1
         if outcome == "sent":
             reminder.status = "sent"

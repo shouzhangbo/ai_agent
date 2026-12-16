@@ -1,3 +1,5 @@
+import fnmatch
+
 from sqlalchemy.orm import Session
 
 from app.repositories import agent_profiles as profile_repo
@@ -23,7 +25,10 @@ def decide_tool_call(
         if profile is not None:
             allowlist = profile.tool_allowlist
 
-    if allowlist and tool_name not in allowlist:
+    if allowlist and not any(
+        tool_name == pattern or fnmatch.fnmatch(tool_name, pattern)
+        for pattern in allowlist
+    ):
         return {"decision": "deny", "reason": "tool_not_allowlisted"}
     if risk in HIGH_RISK:
         return {"decision": "approval", "reason": "high_risk"}

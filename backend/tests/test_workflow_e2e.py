@@ -54,6 +54,8 @@ def test_root_workflow_dag_end_to_end():
                     core.set_task_status,
                     core.llm_call,
                     core.mcp_call,
+                    core.skill_script_call,
+                    core.extract_memory,
                     core.create_approval,
                     core.consume_approval,
                     core.check_tool_policy,

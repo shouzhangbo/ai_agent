@@ -165,3 +165,89 @@ def test_expired_approval_cannot_be_decided_or_consumed():
         )
     )
     assert status["status"] == "EXPIRED"
+
+
+def test_input_rejects_approval_from_another_execution(monkeypatch):
+    async def fake_signal(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.api.executions._signal", fake_signal)
+    first = create_execution("input-approval-1")
+    second = create_execution("input-approval-2")
+    with SessionLocal() as db:
+        approval = approval_repo.create_approval(
+            db, "t1", second.id, None, "ok?", {}
+        )
+    resp = client.post(
+        f"/v1/executions/{first.id}/input",
+        headers=AUTH,
+        json={"message_id": "m-mismatch", "approval_id": approval.id, "decision": "approve"},
+    )
+    assert resp.status_code == 409
+
+
+def test_input_rejects_finished_execution():
+    execution = create_execution("input-finished")
+    with SessionLocal() as db:
+        exec_repo.set_status(db, "t1", execution.id, "SUCCEEDED")
+    resp = client.post(
+        f"/v1/executions/{execution.id}/input",
+        headers=AUTH,
+        json={"message_id": "m-finished", "response": {"ok": True}},
+    )
+    assert resp.status_code == 409
+
+
+def test_events_history_returns_410_after_prune():
+    from datetime import timedelta
+
+    from app.models import Event
+    from app.services.outbox import prune_expired_events
+
+    execution = create_execution("events-pruned")
+    with SessionLocal() as db:
+        exec_repo.append_event(db, "t1", execution.id, "phase", {"n": 1})
+        exec_repo.append_event(db, "t1", execution.id, "phase", {"n": 2})
+        first = db.scalar(select(Event).where(Event.execution_id == execution.id, Event.seq == 1))
+        first.created_at = utcnow() - timedelta(days=40)
+        db.commit()
+        assert prune_expired_events(db, retention_days=30) == 1
+    expired = client.get(
+        f"/v1/executions/{execution.id}/events/history?after_seq=0",
+        headers=AUTH,
+    )
+    assert expired.status_code == 410
+    ok = client.get(
+        f"/v1/executions/{execution.id}/events/history?after_seq=1",
+        headers=AUTH,
+    )
+    assert ok.status_code == 200
+    assert [e["seq"] for e in ok.json()] == [2]
+
+
+def test_retry_preserves_device_binding_and_input():
+    from app.schemas import ExecutionCreateRequest
+
+    with SessionLocal() as db:
+        original = exec_repo.create_execution(
+            db,
+            "t1",
+            "u1",
+            ExecutionCreateRequest(
+                prompt="device task",
+                device_id="dev-x",
+                input={"acceptance": ["a"]},
+            ),
+            "retry-device-1",
+        )
+    resp = client.post(
+        f"/v1/executions/{original.id}/retry",
+        headers=AUTH,
+        json={"reason": "again"},
+    )
+    assert resp.status_code == 202
+    new_id = resp.json()["execution"]["id"]
+    with SessionLocal() as db:
+        retried = exec_repo.get_execution(db, "t1", new_id)
+        assert retried.host_device_id == "dev-x"
+        assert retried.host_type == "local"

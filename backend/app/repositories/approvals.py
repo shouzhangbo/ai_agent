@@ -69,6 +69,8 @@ def decide(
     approval_id: str,
     decision: str,
     response: dict | None = None,
+    *,
+    commit: bool = True,
 ) -> Approval:
     approval = get_approval(db, tenant_id, approval_id)
     if approval is None:
@@ -78,7 +80,8 @@ def decide(
     if approval.expires_at is not None and approval.expires_at <= utcnow():
         approval.status = "EXPIRED"
         approval.consumed_at = utcnow()
-        db.commit()
+        if commit:
+            db.commit()
         return approval
     status = (
         "APPROVED"
@@ -88,5 +91,6 @@ def decide(
     approval.status = status
     approval.response_json = response
     approval.consumed_at = utcnow()
-    db.commit()
+    if commit:
+        db.commit()
     return approval

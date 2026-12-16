@@ -22,8 +22,11 @@ async def reconcile_once(client: Client) -> int:
         ]
     changed = 0
     for tenant_id, execution_id, workflow_id in pending:
+        handle = client.get_workflow_handle(workflow_id)
+        workflow_state = None
+        workflow_result = None
         try:
-            description = await client.get_workflow_handle(workflow_id).describe()
+            description = await handle.describe()
             temporal_status = description.status.name
         except Exception as exc:  # noqa: BLE001
             if "not found" in str(exc).lower():
@@ -33,10 +36,25 @@ async def reconcile_once(client: Client) -> int:
                     "describe failed for %s: %s", workflow_id, exc
                 )
                 continue
+        if temporal_status == "RUNNING":
+            try:
+                workflow_state = await handle.query("state")
+            except Exception:  # noqa: BLE001
+                workflow_state = None
+        elif temporal_status == "COMPLETED":
+            try:
+                workflow_result = await handle.result()
+            except Exception:  # noqa: BLE001
+                workflow_result = None
         with SessionLocal() as db:
             before = exec_repo.get_execution(db, tenant_id, execution_id).status
             after = reconciler.reconcile_execution(
-                db, tenant_id, execution_id, temporal_status
+                db,
+                tenant_id,
+                execution_id,
+                temporal_status,
+                workflow_state=workflow_state,
+                workflow_result=workflow_result,
             )
         if before != after:
             changed += 1

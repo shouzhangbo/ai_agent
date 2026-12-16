@@ -48,16 +48,13 @@ class DeviceGateway:
         self._db_factory = db_factory
         self._transports: dict[tuple[str, str], Transport] = {}
         self._pending: dict[str, tuple[str, asyncio.Future]] = {}
+        self._inflight: dict[str, dict[str, Any]] = {}
 
     def attach(self, tenant_id: str, device_id: str, transport: Transport) -> None:
         self._transports[(tenant_id, device_id)] = transport
 
     def detach(self, tenant_id: str, device_id: str) -> None:
         self._transports.pop((tenant_id, device_id), None)
-        for request_id, (dev, future) in list(self._pending.items()):
-            if dev == device_id and not future.done():
-                future.set_exception(RuntimeError("device disconnected"))
-                self._pending.pop(request_id, None)
 
     async def _send(
         self, tenant_id: str, device_id: str, message: dict[str, Any]
@@ -80,6 +77,8 @@ class DeviceGateway:
             await self._on_device_event(tenant_id, device_id, message)
         elif type_ == "cancel_ack":
             return
+        elif type_ == "notify_ack":
+            await self._on_notify_ack(tenant_id, device_id, message)
         elif type_ == "error":
             await self._on_error(tenant_id, device_id, message)
         else:
@@ -115,8 +114,10 @@ class DeviceGateway:
             device_repo.upsert_tools(
                 db, tenant_id, device_id, payload.get("tools") or []
             )
+            device_repo.expire_stale_invocations(db, tenant_id, device_id)
+            connector_pending = list(payload.get("pendingRequestIds") or [])
             resume = []
-            for request_id in payload.get("pendingRequestIds") or []:
+            for request_id in connector_pending:
                 invocation = device_repo.get_invocation(db, tenant_id, request_id)
                 if invocation is None:
                     action = "retry_call"
@@ -149,6 +150,15 @@ class DeviceGateway:
             trace_id=message.get("traceId"),
         )
         await self._send(tenant_id, device_id, ack)
+        connector_pending_set = set(connector_pending)
+        for request_id, (dev, future) in list(self._pending.items()):
+            if dev != device_id or future.done():
+                continue
+            if request_id in connector_pending_set:
+                continue
+            envelope = self._inflight.get(request_id)
+            if envelope is not None:
+                await self._send(tenant_id, device_id, envelope)
 
     async def _on_heartbeat(
         self, tenant_id: str, device_id: str, message: dict[str, Any]
@@ -208,6 +218,55 @@ class DeviceGateway:
                 payload.get("payload") or {},
             )
 
+    async def _on_notify_ack(
+        self, tenant_id: str, device_id: str, message: dict[str, Any]
+    ) -> None:
+        request_id = message.get("requestId")
+        if not request_id:
+            return
+        pending = self._pending.pop(request_id, None)
+        if pending is not None:
+            _, future = pending
+            if not future.done():
+                future.set_result(message.get("payload") or {})
+
+    async def notify(
+        self,
+        tenant_id: str,
+        device_id: str,
+        notification: dict[str, Any],
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        if (tenant_id, device_id) not in self._transports:
+            raise RuntimeError("device offline")
+        request_id = f"ntf_{uuid.uuid4().hex[:16]}"
+        future = asyncio.get_running_loop().create_future()
+        self._pending[request_id] = (device_id, future)
+        try:
+            await self._send(
+                tenant_id,
+                device_id,
+                make_envelope(
+                    "notify",
+                    notification,
+                    device_id=device_id,
+                    request_id=request_id,
+                ),
+            )
+            timeout = timeout or settings.device_notify_timeout_seconds
+            ack = await asyncio.wait_for(future, timeout=timeout)
+        except asyncio.TimeoutError as exc:
+            self._pending.pop(request_id, None)
+            raise RuntimeError("device notify timeout") from exc
+        except Exception:
+            self._pending.pop(request_id, None)
+            raise
+        return {
+            "status": ack.get("status", "accepted"),
+            "requestId": request_id,
+            "error": ack.get("error"),
+        }
+
     async def _on_error(
         self, tenant_id: str, device_id: str, message: dict[str, Any]
     ) -> None:
@@ -233,9 +292,8 @@ class DeviceGateway:
         step_id: str | None = None,
         timeout: float | None = None,
         epoch: int | None = None,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        if (tenant_id, device_id) not in self._transports:
-            raise RuntimeError("device offline")
         timeout = timeout or settings.device_tool_timeout_seconds
         with self._db_factory() as db:
             if execution_id:
@@ -253,53 +311,94 @@ class DeviceGateway:
             if tool_row is None:
                 raise RuntimeError("tool not allowed")
             fingerprint = tool_row.fingerprint
-            request_id = f"req_{uuid.uuid4().hex[:16]}"
+            if idempotency_key:
+                digest = hashlib.sha256(
+                    f"{tenant_id}:{idempotency_key}".encode("utf-8")
+                ).hexdigest()[:24]
+                request_id = f"req_{digest}"
+            else:
+                request_id = f"req_{uuid.uuid4().hex[:16]}"
             input_hash = hashlib.sha256(
                 json.dumps(args, sort_keys=True).encode("utf-8")
             ).hexdigest()
-            device_repo.create_invocation(
-                db,
-                tenant_id,
-                device_id,
-                tool,
-                request_id,
-                input_hash=input_hash,
-                execution_id=execution_id,
-                step_id=step_id,
-                deadline_at=utcnow() + timedelta(seconds=timeout),
-            )
+            existing = device_repo.get_invocation(db, tenant_id, request_id)
+            if existing is not None:
+                if (
+                    existing.status == "running"
+                    and existing.deadline_at is not None
+                    and existing.deadline_at < utcnow()
+                ):
+                    device_repo.finish_invocation(
+                        db,
+                        tenant_id,
+                        request_id,
+                        "timeout",
+                        error={"code": "DEADLINE_EXCEEDED", "retryable": True},
+                    )
+                    existing = device_repo.get_invocation(db, tenant_id, request_id)
+                if existing is not None and existing.status != "running":
+                    return {
+                        "requestId": existing.request_id,
+                        "status": existing.status,
+                        "summary": existing.output_summary,
+                        "artifactRef": existing.artifact_ref,
+                        "error": existing.error_json,
+                        "deduped": True,
+                    }
+            else:
+                device_repo.create_invocation(
+                    db,
+                    tenant_id,
+                    device_id,
+                    tool,
+                    request_id,
+                    input_hash=input_hash,
+                    execution_id=execution_id,
+                    step_id=step_id,
+                    deadline_at=utcnow() + timedelta(seconds=timeout),
+                )
 
-        future = asyncio.get_running_loop().create_future()
-        self._pending[request_id] = (device_id, future)
-        await self._send(
-            tenant_id,
-            device_id,
-            make_envelope(
-                "tool_call",
-                {
-                    "tool": tool,
-                    "toolFingerprint": fingerprint,
-                    "args": args,
-                    "deadlineMs": int(timeout * 1000),
-                    "idempotencyKey": f"{execution_id or 'adhoc'}:{request_id}",
-                },
-                device_id=device_id,
-                request_id=request_id,
-                execution_id=execution_id,
-                epoch=epoch,
-            ),
+        existing_pending = self._pending.get(request_id)
+        if existing_pending is not None and not existing_pending[1].done():
+            future = existing_pending[1]
+        else:
+            future = asyncio.get_running_loop().create_future()
+            self._pending[request_id] = (device_id, future)
+        envelope = make_envelope(
+            "tool_call",
+            {
+                "tool": tool,
+                "toolFingerprint": fingerprint,
+                "args": args,
+                "deadlineMs": int(timeout * 1000),
+                "idempotencyKey": idempotency_key
+                or f"{execution_id or 'adhoc'}:{request_id}",
+            },
+            device_id=device_id,
+            request_id=request_id,
+            execution_id=execution_id,
+            epoch=epoch,
         )
+        self._inflight[request_id] = envelope
+        if (tenant_id, device_id) in self._transports:
+            await self._send(tenant_id, device_id, envelope)
         try:
             return await asyncio.wait_for(future, timeout=timeout)
         except asyncio.TimeoutError:
             with self._db_factory() as db:
-                device_repo.finish_invocation(
-                    db,
-                    tenant_id,
-                    request_id,
-                    "timeout",
-                    error={"code": "DEADLINE_EXCEEDED", "retryable": True},
-                )
+                invocation = device_repo.get_invocation(db, tenant_id, request_id)
+                if invocation is not None and invocation.status == "running":
+                    device_repo.finish_invocation(
+                        db,
+                        tenant_id,
+                        request_id,
+                        "timeout",
+                        error={"code": "DEADLINE_EXCEEDED", "retryable": True},
+                    )
             raise
         finally:
-            self._pending.pop(request_id, None)
+            current = self._pending.get(request_id)
+            if current is not None and current[1] is future:
+                self._pending.pop(request_id, None)
+            if future.done():
+                self._inflight.pop(request_id, None)

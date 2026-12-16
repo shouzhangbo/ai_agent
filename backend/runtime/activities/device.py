@@ -18,6 +18,28 @@ async def local_tool_call(req: dict[str, Any]) -> dict[str, Any]:
     logical = req.get("logical_step_id") or f"device:{req.get('tool')}"
     if tenant_id and execution_id:
         with SessionLocal() as db:
+            existing = projections.get_step(
+                db, tenant_id, execution_id, logical
+            )
+            if existing is not None:
+                if existing.status == "SUCCEEDED" and isinstance(
+                    existing.output_summary, dict
+                ):
+                    return existing.output_summary
+                if existing.status in {"RUNNING", "RESULT_UNKNOWN"}:
+                    projections.finish_step(
+                        db,
+                        tenant_id,
+                        execution_id,
+                        logical,
+                        "RESULT_UNKNOWN",
+                        error={"code": "RESULT_UNKNOWN"},
+                    )
+                    return {
+                        "ok": False,
+                        "status": "RESULT_UNKNOWN",
+                        "error": {"code": "RESULT_UNKNOWN"},
+                    }
             projections.start_step(
                 db,
                 tenant_id,
@@ -26,15 +48,19 @@ async def local_tool_call(req: dict[str, Any]) -> dict[str, Any]:
                 "device_tool",
                 {"device_id": req.get("device_id"), "tool": req.get("tool"), "args": req.get("args")},
             )
+    idempotency_key = req.get("idempotency_key") or (
+        f"{tenant_id}:{execution_id or 'adhoc'}:{logical}"
+    )
     payload = {
         "tenant_id": req["tenant_id"],
         "device_id": req["device_id"],
         "tool": req["tool"],
         "args": req.get("args") or {},
         "execution_id": req.get("execution_id"),
-        "step_id": req.get("step_id"),
+        "step_id": req.get("step_id") or logical,
         "epoch": req.get("epoch"),
         "timeout_seconds": timeout,
+        "idempotency_key": idempotency_key,
     }
     started = utcnow()
     try:

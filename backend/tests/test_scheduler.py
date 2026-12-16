@@ -81,3 +81,51 @@ def test_backfill_is_idempotent():
     assert second["triggered"] == 0
     assert second["skipped"] == 2
     assert db.query(Execution).count() == 2
+
+
+def test_run_due_schedule_catches_up_missed_occurrences(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "scheduler_max_catchup_occurrences", 10)
+    db = make_session()
+    now = datetime(2026, 1, 1, 10, 12, 0)
+    schedule = schedule_repo.create_schedule(
+        db,
+        "t1",
+        "five",
+        "*/5 * * * *",
+        "UTC",
+        {"prompt": "x"},
+        None,
+        None,
+        datetime(2026, 1, 1, 10, 0, 0),
+    )
+    result = run_due_schedules(db, now=now)
+    assert result["triggered"] == 3
+    assert db.query(Execution).count() == 3
+    db.refresh(schedule)
+    assert schedule.next_run_at == datetime(2026, 1, 1, 10, 15, 0)
+
+
+def test_run_due_schedule_respects_catchup_limit(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "scheduler_max_catchup_occurrences", 2)
+    db = make_session()
+    now = datetime(2026, 1, 1, 10, 12, 0)
+    schedule = schedule_repo.create_schedule(
+        db,
+        "t1",
+        "five",
+        "*/5 * * * *",
+        "UTC",
+        {"prompt": "x"},
+        None,
+        None,
+        datetime(2026, 1, 1, 10, 0, 0),
+    )
+    result = run_due_schedules(db, now=now)
+    assert result["triggered"] == 2
+    assert db.query(Execution).count() == 2
+    db.refresh(schedule)
+    assert schedule.next_run_at == datetime(2026, 1, 1, 10, 10, 0)

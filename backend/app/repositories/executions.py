@@ -114,6 +114,7 @@ def create_execution(
                 "input": req.input,
                 "workflow_version": settings.workflow_version,
                 "application_version": settings.application_version,
+                "max_duration_seconds": req.max_duration_seconds,
             },
             status="pending",
             created_at=now,
@@ -231,11 +232,33 @@ def list_unsettled_executions(db: Session, limit: int = 200) -> list[Execution]:
     return list(
         db.scalars(
             select(Execution)
-            .where(Execution.status.in_(("RUNNING", "RECOVERING")))
+            .where(
+                Execution.status.in_(
+                    (
+                        "RUNNING",
+                        "RECOVERING",
+                        "PAUSING",
+                        "PAUSED",
+                        "CANCELLING",
+                        "NEEDS_ATTENTION",
+                    )
+                )
+            )
             .order_by(Execution.updated_at)
             .limit(limit)
         )
     )
+
+
+def mark_running_recovering(db: Session) -> int:
+    rows = list(
+        db.scalars(select(Execution).where(Execution.status == "RUNNING"))
+    )
+    for row in rows:
+        row.status = "RECOVERING"
+    if rows:
+        db.commit()
+    return len(rows)
 
 
 def count_active_executions(db: Session, tenant_id: str) -> int:

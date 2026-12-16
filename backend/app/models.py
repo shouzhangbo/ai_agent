@@ -96,6 +96,7 @@ class Execution(Base):
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
     last_event_seq = Column(BigInteger, nullable=False, default=0)
+    events_pruned_seq = Column(BigInteger, nullable=False, default=0)
     result_json = Column(JSON, nullable=True)
     error_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
@@ -348,8 +349,65 @@ class AssistantPreference(Base):
     principal_id = Column(String(36), primary_key=True)
     autonomy_level = Column(String(16), nullable=False, default="L1")
     channels_json = Column(JSON, nullable=True)
+    channel_config_json = Column(JSON, nullable=True)
     quiet_hours_json = Column(JSON, nullable=True)
     daily_cap = Column(Integer, nullable=False, default=5)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class AssistantNotification(Base):
+    __tablename__ = "assistant_notifications"
+    __table_args__ = (
+        Index("idx_assistant_notif_tenant_created", "tenant_id", "created_at"),
+        Index("idx_assistant_notif_dedupe", "tenant_id", "dedupe_key", "channel"),
+    )
+    id = Column(String(36), primary_key=True)
+    tenant_id = Column(String(36), nullable=False, index=True)
+    principal_id = Column(String(64), nullable=True)
+    source_kind = Column(String(64), nullable=True)
+    source_id = Column(String(64), nullable=True)
+    title = Column(String(200), nullable=False, default="")
+    body = Column(Text, nullable=False, default="")
+    priority = Column(String(16), nullable=False, default="normal")
+    channel = Column(String(64), nullable=False)
+    status = Column(String(16), nullable=False, default="pending")
+    attempts = Column(Integer, nullable=False, default=0)
+    last_error = Column(String(1024), nullable=True)
+    dedupe_key = Column(String(255), nullable=True)
+    payload_json = Column(JSON, nullable=True)
+    delivered_at = Column(DateTime, nullable=True)
+    read_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+
+class CapabilityConnection(Base):
+    __tablename__ = "capability_connections"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "principal_id",
+            "kind",
+            "provider",
+            "name",
+            name="uk_capability_connection",
+        ),
+    )
+    id = Column(String(36), primary_key=True)
+    tenant_id = Column(String(36), nullable=False, index=True)
+    principal_id = Column(String(64), nullable=False, index=True)
+    kind = Column(String(16), nullable=False)  # email | calendar | github
+    provider = Column(String(64), nullable=False)
+    name = Column(String(100), nullable=False, default="default")
+    auth_type = Column(String(32), nullable=False, default="password")
+    secret_ref = Column(String(255), nullable=True)
+    config_json = Column(JSON, nullable=True)
+    scopes_json = Column(JSON, nullable=True)
+    enabled = Column(Boolean, nullable=False, default=False)
+    status = Column(String(16), nullable=False, default="unconfigured")
+    cursor = Column(String(255), nullable=True)
+    last_sync_at = Column(DateTime, nullable=True)
+    last_error = Column(String(1024), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 

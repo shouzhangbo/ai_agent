@@ -159,6 +159,26 @@ def list_invocations(
     )
 
 
+def expire_stale_invocations(db: Session, tenant_id: str, device_id: str) -> int:
+    rows = list(
+        db.scalars(
+            select(LocalInvocation).where(
+                LocalInvocation.tenant_id == tenant_id,
+                LocalInvocation.device_id == device_id,
+                LocalInvocation.status == "running",
+                LocalInvocation.deadline_at.is_not(None),
+                LocalInvocation.deadline_at < utcnow(),
+            )
+        )
+    )
+    for row in rows:
+        row.status = "timeout"
+        row.error_json = {"code": "DEADLINE_EXCEEDED", "retryable": True}
+    if rows:
+        db.commit()
+    return len(rows)
+
+
 def get_invocation(
     db: Session, tenant_id: str, request_id: str
 ) -> LocalInvocation | None:

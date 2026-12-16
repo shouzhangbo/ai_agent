@@ -35,7 +35,10 @@ def create_plan(
                 agent_profile_id=item.get("agentProfile"),
                 status="PENDING",
                 input_json=item.get("input"),
-                retry_policy_json=item.get("retryPolicy"),
+                retry_policy_json=(
+                    item.get("retryPolicy")
+                    or ({"onFailure": item.get("onFailure")} if item.get("onFailure") else None)
+                ),
                 created_at=utcnow(),
             )
             db.add(task)

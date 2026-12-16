@@ -318,3 +318,39 @@ endpoint 必须通过 SSRF 策略校验，禁止访问元数据服务和未授�
 - `/v1` 内不删除字段；新增可选字段兼容。
 - 不兼容变更升级 `/v2`。
 - 所有写接口支持 request ID 和结构化审计。
+
+## 11. 个人助理（/v1/assistant）
+
+### 11.1 通知与偏好
+
+- `GET /v1/assistant/notifications?status=&channel=&unread=&limit=`
+- `GET /v1/assistant/notifications/unread-count`
+- `POST /v1/assistant/notifications/{id}/read`
+- `POST /v1/assistant/notifications/read-all`
+- `POST /v1/assistant/notifications/{id}/retry`（按原渠道重试投递）
+- `GET/PUT /v1/assistant/preferences`：`channels` 支持 `web`、`hzb_qoder`、`plugin:<name>`（如 `plugin:feishu`）；`channel_config` 中敏感字段只存引用（`env:NAME`/`settings:ATTR`），响应脱敏，PUT 回传 `***` 保留原值。
+
+投递记录按渠道分行（`assistant_notifications`），单渠道失败不影响其他渠道。
+
+### 11.2 反馈与评估闭环
+
+- `POST /v1/assistant/feedback`：记录 `kind`（useful/noisy/incorrect/ignored）、目标（action/commitment/notification）与可选 `source_event_id`。
+- `GET /v1/assistant/feedback`
+- `GET /v1/assistant/feedback/summary?days=7`：按类型/目标/反馈统计。
+- `GET /v1/assistant/evaluation?days=7`：评估报告与建议（降低日上限、降级到 L1、移除自动发送渠道）。
+- `POST /v1/assistant/evaluation/apply`：把建议应用到偏好并写审计（`assistant.evaluation.apply`）。
+
+### 11.3 连接能力（用户配置后显式开启）
+
+- `GET/POST /v1/assistant/connections`：`kind`（email/calendar/github）、`provider`、`auth_type`、`secret_ref`、`config`、`enabled`。
+- `GET/PATCH/DELETE /v1/assistant/connections/{id}`
+- `POST /v1/assistant/connections/{id}/enable|disable|sync`
+- 未配置不可启用，未启用不同步；邮箱（IMAP/OAuth）同步按 `cursor` 增量拉取，归一化为 `email` 事件入 `event_inbox`（source `email:{connection_id}`），按外部 `message-id` 去重；日历/GitHub 首期仅连接管理，同步 provider 预留。
+- 审计：`connection.create/update/delete/enable/disable/sync`。
+
+
+## 12. 事件保留与交接回滚（2026-12-16）
+
+- `GET /v1/executions/{id}/events` 与 SSE 传入的 `after_seq` 小于 `events_pruned_seq` 时返回 `410`（`events expired`），客户端需从最新游标重新拉取。
+- `POST /v1/handoffs/{handoff_id}/ack` 支持 `package_sha256`；不匹配返回 `PACKAGE_HASH_MISMATCH`。
+- `POST /v1/handoffs/{handoff_id}/rollback`：仅已接受的交接可回滚，恢复到 `from_host/from_device_id` 并推进 host epoch。

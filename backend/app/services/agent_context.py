@@ -5,6 +5,7 @@ from app.repositories import executions as exec_repo
 from app.repositories import skills as skills_repo
 from app.services import context as context_service
 from app.services import memory
+from app.services import tool_catalog
 from app.services.skills import select_skill_blocks
 
 DEFAULT_SYSTEM = "你是云端 Agent，请根据目标自主使用工具完成任务。"
@@ -47,13 +48,19 @@ def assemble_agent_context(
         skill_dicts, SKILL_BUDGET_CHARS
     )
 
+    tools = tool_catalog.build_tool_catalog(db, tenant_id, execution, profile)
+    specs = tool_catalog.tool_specs(tools)
+    window = int(
+        ((profile.model_config if profile else None) or {}).get("context_window")
+        or DEFAULT_WINDOW
+    )
     assembled = context_service.build_context(
         system=system,
         history=[],
         memory_blocks=memory_blocks,
         skill_blocks=skill_blocks,
-        tool_schema_chars=0,
-        window=DEFAULT_WINDOW,
+        tool_schema_chars=tool_catalog.schema_chars(tools),
+        window=window,
     )
     return {
         "system": assembled["system"],
@@ -64,4 +71,6 @@ def assemble_agent_context(
         "skills_injected": injected,
         "skills_skipped": skipped,
         "dropped": assembled["dropped"],
+        "tools": tools,
+        "tool_specs": specs,
     }

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import Principal, get_principal
 from app.config import settings
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.models import Artifact, utcnow
 from app.repositories import approvals as approval_repo
 from app.repositories import dispatches as dispatch_repo
@@ -377,9 +377,11 @@ def get_event_history(
     db: Session = Depends(get_db),
 ) -> list[dict]:
     try:
-        repo.get_execution(db, principal.tenant_id, execution_id)
+        execution = repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
+    if after_seq < int(execution.events_pruned_seq or 0):
+        raise HTTPException(status_code=410, detail="events expired")
     events = repo.list_events_after(
         db, principal.tenant_id, execution_id, after_seq, limit
     )
@@ -414,16 +416,18 @@ async def pause(
         execution = repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
+    if execution.status in TERMINAL or execution.status == "CANCELLING":
+        raise HTTPException(status_code=409, detail="execution already finished")
+    try:
+        await _signal(execution.workflow_id, "pause")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
     repo.set_status(
         db, principal.tenant_id, execution_id, "PAUSING", pause_requested_at=utcnow()
     )
     audit.record(
         db, principal.tenant_id, principal.principal_id, "execution.pause", "execution", execution_id
     )
-    try:
-        await _signal(execution.workflow_id, "pause")
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
     return {"status": "PAUSING"}
 
 
@@ -438,7 +442,7 @@ async def resume(
         execution = repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
-    if execution.status in TERMINAL:
+    if execution.status in TERMINAL or execution.status == "CANCELLING":
         raise HTTPException(status_code=409, detail="execution already finished")
     try:
         await _signal(execution.workflow_id, "resume")
@@ -462,6 +466,8 @@ async def cancel(
         execution = repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
+    if execution.status in TERMINAL:
+        raise HTTPException(status_code=409, detail="execution already finished")
     if execution.status in {"PENDING", "QUEUED"}:
         dispatch_repo.mark_cancelled_for_execution(db, execution_id)
         repo.set_status(
@@ -488,10 +494,16 @@ async def cancel(
         db, principal.tenant_id, principal.principal_id, "execution.cancel", "execution", execution_id
     )
     try:
-        client = await get_client()
-        await client.get_workflow_handle(execution.workflow_id).cancel()
+        await _signal(execution.workflow_id, "cancel")
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
+        try:
+            client = await get_client()
+            await client.get_workflow_handle(execution.workflow_id).cancel()
+        except Exception as cancel_exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=503,
+                detail=f"temporal unavailable: {cancel_exc}",
+            )
     return {"status": "CANCELLING"}
 
 
@@ -511,7 +523,7 @@ def retry_execution(
     payload = original.input_json or {}
     new_req = ExecutionCreateRequest(
         workspace_id=original.workspace_id,
-        device_id=payload.get("device_id"),
+        device_id=original.host_device_id or payload.get("device_id"),
         prompt=original.prompt,
         agent_profile_id=original.agent_profile_id,
         input=payload.get("input"),
@@ -552,33 +564,33 @@ async def submit_input(
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        execution = repo.get_execution(db, principal.tenant_id, execution_id)
+        repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
-    if req.message_id:
-        existing = execution_input.find_input(
-            db, principal.tenant_id, req.message_id
+    try:
+        execution, created = execution_input.apply_input(
+            db,
+            principal.tenant_id,
+            execution_id,
+            req.message_id,
+            approval_id=req.approval_id,
+            decision=req.decision,
+            response=req.response,
+            check_hash=True,
         )
-        if existing is not None:
-            if existing.request_hash != execution_input.input_request_hash(
-                req.decision, req.response
-            ):
-                raise HTTPException(
-                    status_code=409,
-                    detail="message_id reused with different input",
-                )
-            return {"status": "duplicate"}
-    if req.approval_id:
-        try:
-            approval_repo.decide(
-                db,
-                principal.tenant_id,
-                req.approval_id,
-                req.decision or "reject",
-                req.response,
-            )
-        except approval_repo.NotFound:
-            raise HTTPException(status_code=404, detail="approval not found")
+    except execution_input.InputConflict:
+        raise HTTPException(
+            status_code=409, detail="message_id reused with different input"
+        )
+    except execution_input.ApprovalNotFound:
+        raise HTTPException(status_code=404, detail="approval not found")
+    except execution_input.ApprovalMismatch:
+        raise HTTPException(
+            status_code=409, detail="approval does not belong to execution"
+        )
+    except execution_input.ExecutionFinished as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    if req.approval_id and created:
         audit.record(
             db,
             principal.tenant_id,
@@ -588,21 +600,13 @@ async def submit_input(
             req.approval_id,
             {"execution_id": execution_id, "decision": req.decision},
         )
-    repo.set_status(db, principal.tenant_id, execution_id, "RUNNING")
     payload = req.model_dump()
     try:
         await _signal(execution.workflow_id, "user_input", payload)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503, detail=f"temporal unavailable: {exc}")
-    if req.message_id:
-        execution_input.record_input(
-            db,
-            principal.tenant_id,
-            execution_id,
-            req.message_id,
-            req.decision,
-            req.response,
-        )
+    if not created:
+        return {"status": "duplicate"}
     return {"status": "accepted"}
 
 
@@ -615,9 +619,11 @@ def stream_events(
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
 ) -> Any:
     try:
-        repo.get_execution(db, principal.tenant_id, execution_id)
+        execution = repo.get_execution(db, principal.tenant_id, execution_id)
     except repo.NotFound:
         raise HTTPException(status_code=404, detail="execution not found")
+    if after_seq is not None and after_seq < int(execution.events_pruned_seq or 0):
+        raise HTTPException(status_code=410, detail="events expired")
 
     if after_seq is not None:
         events = repo.list_events_after(
@@ -635,6 +641,8 @@ def stream_events(
         ]
 
     after = int(last_event_id or 0)
+    if after < int(execution.events_pruned_seq or 0):
+        raise HTTPException(status_code=410, detail="events expired")
 
     async def gen():
         nonlocal after
@@ -650,28 +658,38 @@ def stream_events(
             redis_client = None
 
         while True:
-            events = repo.list_events_after(
-                db, principal.tenant_id, execution_id, after, 200
-            )
-            for event in events:
-                after = int(event.seq)
-                data = json.dumps(
-                    {
-                        "schemaVersion": event.schema_version,
-                        "executionId": event.execution_id,
-                        "seq": event.seq,
-                        "type": event.type,
-                        "payload": event.payload_json,
-                    },
-                    ensure_ascii=False,
+            with SessionLocal() as poll_db:
+                events = repo.list_events_after(
+                    poll_db, principal.tenant_id, execution_id, after, 200
                 )
-                yield f"event: {event.type}\nid: {event.seq}\ndata: {data}\n\n"
-            if events:
+                frames = []
+                for event in events:
+                    after = int(event.seq)
+                    data = json.dumps(
+                        {
+                            "schemaVersion": event.schema_version,
+                            "executionId": event.execution_id,
+                            "seq": event.seq,
+                            "type": event.type,
+                            "payload": event.payload_json,
+                        },
+                        ensure_ascii=False,
+                    )
+                    frames.append(
+                        f"event: {event.type}\nid: {event.seq}\ndata: {data}\n\n"
+                    )
+                terminal = False
+                if not events:
+                    current = repo.get_execution(
+                        poll_db, principal.tenant_id, execution_id
+                    )
+                    terminal = current.status in TERMINAL
+            for frame in frames:
+                yield frame
+            if frames:
                 last_heartbeat = time.monotonic()
                 continue
-
-            current = repo.get_execution(db, principal.tenant_id, execution_id)
-            if current.status in TERMINAL:
+            if terminal:
                 break
 
             woke = False

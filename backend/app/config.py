@@ -42,8 +42,11 @@ class Settings(BaseSettings):
     reconciler_interval_seconds: float = 30.0
     reconciler_batch_size: int = 200
     device_tool_timeout_seconds: float = 30.0
+    device_notify_timeout_seconds: float = 8.0
     device_gateway_url: str = "http://device-gateway:8100"
+    hzb_qoder_device_id: str = "hzb-qoder"
     internal_token: str = "dev-internal"
+    connection_sync_interval_seconds: float = 300.0
     skill_sandbox_image: str = ""
     skill_script_timeout_seconds: float = 30.0
 
@@ -54,6 +57,12 @@ class Settings(BaseSettings):
     relay_poll_seconds: float = 1.0
     max_active_executions_per_tenant: int = 20
     max_parallel_tasks_per_execution: int = 8
+    agent_max_steps: int = 8
+    tool_result_max_chars: int = 20000
+    memory_max_items: int = 200
+    scheduler_max_catchup_occurrences: int = 20
+    relay_max_attempts: int = 10
+    event_retention_days: int = 30
     api_rate_limit_per_minute: int = 600
     rate_limit_backend: str = "memory"  # memory | redis
     mcp_allow_stdio: bool = False

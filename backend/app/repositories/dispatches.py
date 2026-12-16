@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -64,3 +66,29 @@ def mark_cancelled_for_execution(db: Session, execution_id: str) -> int:
         dispatch.cancel_requested_at = now
     db.commit()
     return len(rows)
+
+
+def recover_stuck_submitting(db: Session, older_than: datetime | None = None) -> int:
+    stmt = select(WorkflowDispatch).where(
+        WorkflowDispatch.status == "submitting"
+    )
+    if older_than is not None:
+        stmt = stmt.where(WorkflowDispatch.claimed_at <= older_than)
+    rows = list(db.scalars(stmt))
+    for dispatch in rows:
+        dispatch.status = "pending"
+        dispatch.claimed_at = None
+    if rows:
+        db.commit()
+    return len(rows)
+
+
+def list_dead_lettered(db: Session, limit: int = 100) -> list[WorkflowDispatch]:
+    return list(
+        db.scalars(
+            select(WorkflowDispatch)
+            .where(WorkflowDispatch.status == "failed")
+            .order_by(WorkflowDispatch.created_at.desc())
+            .limit(limit)
+        )
+    )

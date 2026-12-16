@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     AssistantAction,
     AssistantCommitment,
+    AssistantNotification,
     AssistantPreference,
     AssistantReminder,
     EventInbox,
@@ -130,7 +131,7 @@ def _create_commitment(
                 tenant_id=tenant_id,
                 commitment_id=commitment.id,
                 schedule=due_at.isoformat(),
-                channel="im",
+                channel="web",
                 status="scheduled",
                 created_at=now,
             )
@@ -329,6 +330,7 @@ def upsert_preferences(
     channels: list[str] | None = None,
     quiet_hours: dict | None = None,
     daily_cap: int | None = None,
+    channel_config: dict[str, Any] | None = None,
 ) -> AssistantPreference:
     pref = db.scalar(
         select(AssistantPreference).where(
@@ -341,7 +343,8 @@ def upsert_preferences(
             tenant_id=tenant_id,
             principal_id=principal_id,
             autonomy_level=autonomy_level or "L1",
-            channels_json=channels or ["im"],
+            channels_json=channels if channels is not None else ["web"],
+            channel_config_json=channel_config or {},
             quiet_hours_json=quiet_hours,
             daily_cap=daily_cap if daily_cap is not None else 5,
         )
@@ -355,6 +358,8 @@ def upsert_preferences(
             pref.quiet_hours_json = quiet_hours
         if daily_cap is not None:
             pref.daily_cap = daily_cap
+        if channel_config is not None:
+            pref.channel_config_json = channel_config
         pref.updated_at = utcnow()
     db.commit()
     db.refresh(pref)
@@ -384,3 +389,81 @@ def should_auto_process(payload: Any, event_type: str | None = None) -> bool:
     ):
         return True
     return (event_type or "") in {"task", "request"}
+
+def list_notifications(
+    db: Session,
+    tenant_id: str,
+    status: str | None = None,
+    channel: str | None = None,
+    unread: bool | None = None,
+    limit: int = 100,
+) -> list[AssistantNotification]:
+    stmt = select(AssistantNotification).where(
+        AssistantNotification.tenant_id == tenant_id
+    )
+    if status:
+        stmt = stmt.where(AssistantNotification.status == status)
+    if channel:
+        stmt = stmt.where(AssistantNotification.channel == channel)
+    if unread is True:
+        stmt = stmt.where(AssistantNotification.read_at.is_(None))
+    elif unread is False:
+        stmt = stmt.where(AssistantNotification.read_at.is_not(None))
+    stmt = stmt.order_by(AssistantNotification.created_at.desc()).limit(limit)
+    return list(db.scalars(stmt))
+
+
+def get_notification(
+    db: Session, tenant_id: str, notification_id: str
+) -> AssistantNotification | None:
+    return db.scalar(
+        select(AssistantNotification).where(
+            AssistantNotification.tenant_id == tenant_id,
+            AssistantNotification.id == notification_id,
+        )
+    )
+
+
+def mark_notification_read(
+    db: Session, tenant_id: str, notification_id: str, now: datetime | None = None
+) -> AssistantNotification | None:
+    row = get_notification(db, tenant_id, notification_id)
+    if row is None:
+        return None
+    if row.read_at is None:
+        row.read_at = now or utcnow()
+        db.commit()
+        db.refresh(row)
+    return row
+
+
+def mark_all_notifications_read(
+    db: Session, tenant_id: str, now: datetime | None = None
+) -> int:
+    rows = list(
+        db.scalars(
+            select(AssistantNotification).where(
+                AssistantNotification.tenant_id == tenant_id,
+                AssistantNotification.read_at.is_(None),
+            )
+        )
+    )
+    stamp = now or utcnow()
+    for row in rows:
+        row.read_at = stamp
+    db.commit()
+    return len(rows)
+
+
+def unread_notification_count(db: Session, tenant_id: str) -> int:
+    value = db.scalar(
+        select(func.count())
+        .select_from(AssistantNotification)
+        .where(
+            AssistantNotification.tenant_id == tenant_id,
+            AssistantNotification.channel == "web",
+            AssistantNotification.status == "sent",
+            AssistantNotification.read_at.is_(None),
+        )
+    )
+    return int(value or 0)

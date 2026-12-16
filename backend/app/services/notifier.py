@@ -19,23 +19,33 @@ def _sign(secret: str, timestamp: str) -> str:
     return base64.b64encode(digest).decode("utf-8")
 
 
-async def send_text(text: str) -> str:
-    """Send a text notification. Returns: sent | skipped | failed."""
-    if not settings.feishu_bot_webhook:
+async def deliver_feishu(
+    text: str, webhook: str | None = None, secret: str | None = None
+) -> tuple[str, str | None]:
+    """Send a Feishu bot text message. Returns (status, error)."""
+    webhook = webhook if webhook is not None else settings.feishu_bot_webhook
+    secret = secret if secret is not None else settings.feishu_bot_secret
+    if not webhook:
         logger.info("assistant notify (stub): %s", text)
-        return "skipped"
+        return "skipped", "notifier_unconfigured"
 
     payload: dict = {"msg_type": "text", "content": {"text": text}}
-    if settings.feishu_bot_secret:
+    if secret:
         timestamp = str(int(time.time()))
         payload["timestamp"] = timestamp
-        payload["sign"] = _sign(settings.feishu_bot_secret, timestamp)
+        payload["sign"] = _sign(secret, timestamp)
 
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(settings.feishu_bot_webhook, json=payload)
+            resp = await client.post(webhook, json=payload)
             resp.raise_for_status()
-        return "sent"
+        return "sent", None
     except Exception as exc:  # noqa: BLE001
         logger.warning("feishu notify failed: %s", exc)
-        return "failed"
+        return "failed", str(exc)[:500]
+
+
+async def send_text(text: str) -> str:
+    """Send a text notification. Returns: sent | skipped | failed."""
+    status, _ = await deliver_feishu(text)
+    return status

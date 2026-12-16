@@ -15,6 +15,21 @@ def _hash(value: Any) -> str:
     ).hexdigest()
 
 
+def get_step(
+    db: Session,
+    tenant_id: str,
+    execution_id: str,
+    logical_step_id: str,
+) -> ExecutionStep | None:
+    return db.scalar(
+        select(ExecutionStep).where(
+            ExecutionStep.tenant_id == tenant_id,
+            ExecutionStep.execution_id == execution_id,
+            ExecutionStep.logical_step_id == logical_step_id,
+        )
+    )
+
+
 def start_step(
     db: Session,
     tenant_id: str,

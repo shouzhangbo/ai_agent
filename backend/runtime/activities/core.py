@@ -1,3 +1,5 @@
+import asyncio
+import json
 import uuid
 from typing import Any
 
@@ -129,12 +131,41 @@ async def build_agent_context(req: dict[str, Any]) -> dict[str, Any]:
     from app.services.agent_context import assemble_agent_context
 
     with SessionLocal() as db:
-        return assemble_agent_context(
+        context = assemble_agent_context(
             db,
             req["tenant_id"],
             req["execution_id"],
             req.get("agent_profile_id"),
         )
+        logical = f"context.snapshot:{req.get('agent_profile_id') or 'default'}"
+        projections.start_step(
+            db,
+            req["tenant_id"],
+            req["execution_id"],
+            logical,
+            "context",
+            {
+                "agent_profile_id": req.get("agent_profile_id"),
+                "tool_names": [entry.get("name") for entry in context.get("tools") or []],
+            },
+        )
+        projections.finish_step(
+            db,
+            req["tenant_id"],
+            req["execution_id"],
+            logical,
+            "SUCCEEDED",
+            output_summary={
+                "system": context.get("system"),
+                "context_blocks": context.get("context_blocks"),
+                "model_settings": context.get("model_settings"),
+                "skills_injected": context.get("skills_injected"),
+                "skills_skipped": context.get("skills_skipped"),
+                "dropped": context.get("dropped"),
+                "tool_names": [entry.get("name") for entry in context.get("tools") or []],
+            },
+        )
+        return context
 
 
 @activity.defn
@@ -167,6 +198,7 @@ async def llm_call(req: dict[str, Any]) -> dict[str, Any]:
     execution_id = req.get("execution_id")
     if tenant_id and execution_id:
         with SessionLocal() as db:
+            budget.check_budget(db, tenant_id, "token", 1, execution_id)
             projections.start_step(
                 db, tenant_id, execution_id, logical, "llm", {"prompt": req.get("prompt")}
             )
@@ -174,7 +206,9 @@ async def llm_call(req: dict[str, Any]) -> dict[str, Any]:
         result = await llm.call_llm(req)
         if tenant_id:
             text = str(result.get("text") or "")
-            tokens = max(1, (len(req.get("prompt", "")) + len(text)) // 4)
+            tokens = int(result.get("usage_tokens") or 0) or max(
+                1, (len(req.get("prompt", "")) + len(text)) // 4
+            )
             with SessionLocal() as db:
                 budget.check_budget(
                     db, tenant_id, "token", tokens, req.get("execution_id")
@@ -228,6 +262,28 @@ async def mcp_call(req: dict[str, Any]) -> dict[str, Any]:
     server_id = req.get("server_id")
     if tenant_id and execution_id:
         with SessionLocal() as db:
+            existing = projections.get_step(
+                db, tenant_id, execution_id, logical
+            )
+            if existing is not None:
+                if existing.status == "SUCCEEDED" and isinstance(
+                    existing.output_summary, dict
+                ):
+                    return existing.output_summary
+                if existing.status in {"RUNNING", "RESULT_UNKNOWN"}:
+                    projections.finish_step(
+                        db,
+                        tenant_id,
+                        execution_id,
+                        logical,
+                        "RESULT_UNKNOWN",
+                        error={"code": "RESULT_UNKNOWN"},
+                    )
+                    return {
+                        "ok": False,
+                        "status": "RESULT_UNKNOWN",
+                        "error": {"code": "RESULT_UNKNOWN"},
+                    }
             resolved = mcp_repo.resolve_tool(db, tenant_id, tool_name)
             if resolved is not None:
                 tool_row, server_row = resolved
@@ -237,6 +293,7 @@ async def mcp_call(req: dict[str, Any]) -> dict[str, Any]:
                 server_id = server_row.id
     if tenant_id and execution_id:
         with SessionLocal() as db:
+            budget.check_budget(db, tenant_id, "tool", 1, execution_id)
             projections.start_step(
                 db,
                 tenant_id,
@@ -318,10 +375,12 @@ async def mcp_call(req: dict[str, Any]) -> dict[str, Any]:
 async def check_tool_policy(req: dict[str, Any]) -> dict[str, Any]:
     from sqlalchemy import or_, select
 
-    from app.models import McpServer, McpTool
+    from app.models import DeviceTool, McpServer, McpTool
 
     with SessionLocal() as db:
         risk = req.get("risk")
+        read_only = bool(req.get("read_only"))
+        tool = req["tool"]
         if not risk:
             risk = db.scalar(
                 select(McpTool.risk_level)
@@ -329,20 +388,167 @@ async def check_tool_policy(req: dict[str, Any]) -> dict[str, Any]:
                 .where(
                     McpServer.tenant_id == req["tenant_id"],
                     or_(
-                        McpTool.tool_name == req["tool"],
-                        McpTool.namespaced_name == req["tool"],
+                        McpTool.tool_name == tool,
+                        McpTool.namespaced_name == tool,
                     ),
                 )
                 .limit(1)
-            ) or "low"
+            )
+        if not risk:
+            device_name = tool
+            for prefix in ("device__", "device."):
+                if device_name.startswith(prefix):
+                    device_name = device_name[len(prefix) :]
+                    break
+            device_tool = db.scalar(
+                select(DeviceTool)
+                .where(
+                    DeviceTool.tenant_id == req["tenant_id"],
+                    DeviceTool.tool_name == device_name,
+                )
+                .limit(1)
+            )
+            if device_tool is not None:
+                if device_tool.require_approval:
+                    risk = "high"
+                elif device_tool.read_only:
+                    risk = "low"
+                    read_only = True
+                else:
+                    risk = "medium"
+        if not risk:
+            if tool.startswith("skill__") or ":" in tool:
+                risk = "low"
+                read_only = True
+            else:
+                risk = "low"
         return policy.decide_tool_call(
             db,
             req["tenant_id"],
             req["execution_id"],
-            req["tool"],
+            tool,
             risk,
-            bool(req.get("read_only")),
+            read_only,
         )
+
+
+@activity.defn
+async def skill_script_call(req: dict[str, Any]) -> dict[str, Any]:
+    from app.repositories import skills as skills_repo
+    from app.services import skill_scripts
+
+    logical = _logical(req, "skill")
+    tenant_id = req.get("tenant_id")
+    execution_id = req.get("execution_id")
+    skill_id = req.get("skill_id")
+    script_id = req.get("script_id")
+    tool_name = f"skill:{skill_id}:{script_id}"
+    risk = req.get("risk") or "low"
+    skill = None
+    if tenant_id and skill_id:
+        with SessionLocal() as db:
+            skill = skills_repo.get_skill(db, tenant_id, skill_id)
+    if skill is None:
+        return {"ok": False, "status": "error", "error": "skill not found"}
+    if tenant_id and execution_id:
+        with SessionLocal() as db:
+            existing = projections.get_step(
+                db, tenant_id, execution_id, logical
+            )
+            if existing is not None:
+                if existing.status == "SUCCEEDED" and isinstance(
+                    existing.output_summary, dict
+                ):
+                    return existing.output_summary
+                if existing.status in {"RUNNING", "RESULT_UNKNOWN"}:
+                    projections.finish_step(
+                        db,
+                        tenant_id,
+                        execution_id,
+                        logical,
+                        "RESULT_UNKNOWN",
+                        error={"code": "RESULT_UNKNOWN"},
+                    )
+                    return {
+                        "ok": False,
+                        "status": "RESULT_UNKNOWN",
+                        "error": {"code": "RESULT_UNKNOWN"},
+                    }
+            budget.check_budget(db, tenant_id, "tool", 1, execution_id)
+            projections.start_step(
+                db,
+                tenant_id,
+                execution_id,
+                logical,
+                "skill",
+                {"skill_id": skill_id, "script_id": script_id, "args": req.get("args") or {}},
+            )
+    started = utcnow()
+    try:
+        stdin_text = req.get("input")
+        if stdin_text is None:
+            stdin_text = json.dumps(req.get("args") or {}, ensure_ascii=False)
+        result = await asyncio.to_thread(
+            skill_scripts.run_skill_script, skill, script_id, stdin_text
+        )
+    except Exception as exc:  # noqa: BLE001
+        if tenant_id and execution_id:
+            with SessionLocal() as db:
+                projections.finish_step(
+                    db,
+                    tenant_id,
+                    execution_id,
+                    logical,
+                    "FAILED",
+                    error={"message": str(exc)},
+                )
+                projections.record_tool_invocation(
+                    db,
+                    tenant_id,
+                    execution_id,
+                    tool_name,
+                    risk,
+                    "FAILED",
+                    input_obj=req.get("args"),
+                    error={"message": str(exc)},
+                )
+        raise
+    duration_ms = int((utcnow() - started).total_seconds() * 1000)
+    ok = bool(result.get("ok")) if isinstance(result, dict) else False
+    step_status = "SUCCEEDED" if ok else "FAILED"
+    if tenant_id and execution_id:
+        with SessionLocal() as db:
+            projections.finish_step(
+                db,
+                tenant_id,
+                execution_id,
+                logical,
+                step_status,
+                output_summary=result if isinstance(result, dict) else {"result": str(result)[:500]},
+                error=None if ok else {"message": (result or {}).get("error") or (result or {}).get("status")},
+            )
+            projections.record_tool_invocation(
+                db,
+                tenant_id,
+                execution_id,
+                tool_name,
+                risk,
+                step_status,
+                input_obj=req.get("args"),
+                output_summary=result if isinstance(result, dict) else {"result": str(result)[:500]},
+                duration_ms=duration_ms,
+            )
+    if tenant_id:
+        with SessionLocal() as db:
+            usage_repo.record(
+                db,
+                tenant_id,
+                "tool",
+                1,
+                execution_id=execution_id,
+                model_or_tool=tool_name,
+            )
+    return result
 
 
 @activity.defn
@@ -388,7 +594,7 @@ async def evaluate(req: dict[str, Any]) -> dict[str, Any]:
             projections.start_step(
                 db, tenant_id, execution_id, logical, "evaluate", {"keys": list((req.get("results") or {}).keys())}
             )
-    result = evaluator.evaluate_results(
+    result = await evaluator.evaluate_with_fallback(
         req.get("results") or {}, req.get("acceptance")
     )
     if tenant_id and execution_id:
@@ -412,8 +618,26 @@ async def aggregate(req: dict[str, Any]) -> dict[str, Any]:
     if tenant_id and execution_id:
         with SessionLocal() as db:
             projections.start_step(db, tenant_id, execution_id, logical, "aggregate")
+    summary = (
+        req.get("results")
+        or req.get("tool_result")
+        or {"text": req.get("final_text") or "no result"}
+    )
+    answer = req.get("final_text") or (
+        summary.get("text") if isinstance(summary, dict) else None
+    )
+    if req.get("results"):
+        try:
+            from runtime.activities import llm
+
+            generated = await llm.call_aggregate(req.get("prompt") or "", summary)
+            if generated:
+                answer = generated
+        except Exception:  # noqa: BLE001
+            pass
     result = {
-        "summary": req.get("results") or req.get("tool_result") or {"text": "no result"},
+        "summary": summary,
+        "answer": answer,
         "prompt": req.get("prompt"),
     }
     if tenant_id and execution_id:
@@ -422,3 +646,21 @@ async def aggregate(req: dict[str, Any]) -> dict[str, Any]:
                 db, tenant_id, execution_id, logical, "SUCCEEDED", output_summary={"aggregated": True}
             )
     return result
+
+
+@activity.defn
+async def extract_memory(req: dict[str, Any]) -> dict[str, Any]:
+    from app.services import memory
+
+    with SessionLocal() as db:
+        execution = repo.get_execution(db, req["tenant_id"], req["execution_id"])
+        principal_id = execution.created_by or "assistant"
+        item = memory.extract_and_store(
+            db,
+            req["tenant_id"],
+            principal_id,
+            execution_id=execution.id,
+            prompt=req.get("prompt") or execution.prompt,
+            result=req.get("result"),
+        )
+        return {"stored": bool(item), "key": item.key if item else None}

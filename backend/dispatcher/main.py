@@ -13,6 +13,10 @@ async def main() -> None:
     client = await Client.connect(
         settings.temporal_address, namespace=settings.temporal_namespace
     )
+    with SessionLocal() as db:
+        recovered = dispatches.recover_stuck_submitting(db)
+        if recovered:
+            print(f"recovered {recovered} stuck dispatches")
     while True:
         with SessionLocal() as db:
             dispatch = dispatches.claim_one(db)
